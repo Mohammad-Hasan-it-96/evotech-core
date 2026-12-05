@@ -15,3 +15,7 @@ Owns the **platform user** identity and profile. Authentication behaviour lives 
 - `config/auth.php` points the `users` provider at this model (`Modules\Users\Domain\Models\User`).
 - The `uuid` column is added to the framework's `users` table by `Database/Migrations/2026_07_05_000001_add_uuid_to_users_table.php` and auto-populated on create by Core's `HasUuid`.
 - Profile/preferences endpoints will be added here as the platform grows; for now the module provides the identity the Auth module authenticates.
+
+## Tests
+
+`Tests/Feature/UserModelTest.php` — UUIDv7 route key, password hashing and hiding, `company_id` not mass-assignable, `companyId()` for staff vs tenant users, and the exact `UserResource` field list (no internal `id`, no password).
