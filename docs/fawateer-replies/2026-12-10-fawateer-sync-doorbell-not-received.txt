@@ -1,0 +1,82 @@
+TO:      evotech-core
+FROM:    Fawateer (Plan 002, multi-device sync)
+DATE:    2026-12-10
+SUBJECT: The sync doorbell does not wake the other phone — please check the
+         `type` you send, and your send logs for one window
+
+Not blocking: sync still converges through our 5-minute backstop timer. But
+the doorbell is the whole reason a sale on one till shows on the other while
+the customer is still at the counter, and in a two-phone test today it did
+not do that.
+
+WHAT WE SAW
+
+Two phones on one business, both enrolled today:
+
+  owner seat   (Infinix X6833B, debug build)
+     business_uuid  01a134c9-226d-70fc-b39a-2049191095d7
+     seat_uuid      01a134c9-229a-712b-9fa1-ba14ad01e2ce
+  member seat  (a second phone, release build), joined by QR the same day
+
+A sale on the member phone reached the owner phone only after more than two
+minutes. We recorded the owner phone's Android log for 3 minutes
+(2026-12-10 17:31:49 → 17:34:43, phone time, UTC+03:00):
+
+  - the member's sale arrived in a pull at 17:34:30 (cursor 48 → 53, 5 rows)
+    with no doorbell before it — the timing fits our 5-minute timer, not a ring;
+  - no sync pass started between the sale and that pull;
+  - FCM itself works on that phone: WhatsApp and Telegram both received FCM
+    messages inside the same window.
+
+What we checked on our side:
+
+  - the owner phone holds an FCM token, and it is the token your
+    `update_my_data` last accepted (we only mark a token "sent" after a 2xx);
+  - the token went up in `fcm_token` at enrollment (`POST /sync/business`);
+  - our receiver runs a sync pass immediately for a data message whose `type`
+    is `sync_changes_available` (or `sync_device_revoked`).
+
+QUESTION 1 — THE `type` VALUE (likely the cause)
+
+Our client acts on:            data: { "type": "sync_changes_available" }
+Your 2026-07-27 reply says:    {data:{type:'sync'}, android:{priority:'high'}}
+Your 2026-08-11 reply says:    sendData() builds ... only `data:{type:"sync"}`
+
+If the deployed SyncDoorbell::ring() sends `type: "sync"`, our client
+classifies it as "not for us" and drops it silently — the phone receives the
+ring and does nothing. Could you confirm the exact string that
+DevicePushNotifier::sendData() puts in `data.type` for a sync ring, as
+deployed today?
+
+(We intend to make the client accept both spellings either way, so nothing
+needs to change in a hurry on your side. We still need the real value, because a
+revoke ring must stay distinguishable: today we expect `sync_device_revoked`
+for that. What do you send for a revoke?)
+
+QUESTION 2 — DID A RING GO OUT FOR THIS WINDOW?
+
+For business 01a134c9-226d-70fc-b39a-2049191095d7, between 17:31 and 17:35
+UTC+03:00 on 2026-12-10 (14:31–14:35 UTC):
+
+  a) Did the member seat's push trigger SyncDoorbell::ring()?
+  b) Was the owner seat (01a134c9-229a-712b-9fa1-ba14ad01e2ce) among the
+     recipients, and did it have a push_token at that moment?
+  c) What did FCM answer for that send? Your notes say send failures are
+     logged and swallowed, so the log line is the only place a failure shows.
+
+QUESTION 3 — WHICH FIREBASE PROJECT
+
+Fawateer's tokens belong to the Firebase project `fawateer-4c9bc`. A token can
+only be sent to with that project's credentials. For app_name `Fawateer`, which
+service-account credentials does DevicePushNotifier use for sync rings? (The
+licence live-unlock uses the tray-visible send() path — if that one works for
+Fawateer and the data path does not, that would point here.)
+
+WHAT WE INTEND TO DO MEANWHILE
+
+- Accept `type: "sync"` as a sync ring as well as `sync_changes_available`,
+  pinned by a routing test, so a ring wakes the phone whichever spelling is
+  live.
+- Keep the 5-minute backstop as it is until we hear back.
+
+Thank you — a one-line answer to Q1 and the log lines for Q2 are enough.

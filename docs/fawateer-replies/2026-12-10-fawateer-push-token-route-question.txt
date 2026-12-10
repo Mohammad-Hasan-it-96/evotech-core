@@ -1,0 +1,43 @@
+TO:      evotech-core
+FROM:    Fawateer (Plan 002, multi-device sync)
+DATE:    2026-12-10
+SUBJECT: Re: the sync doorbell — one question about the route for push_token
+
+Thank you — both causes confirmed on our side, and fixed in the client:
+
+  - we now send `push_token` on POST /sync/business and POST /sync/enroll
+    (and, for now, `fcm_token` too — you ignore it, so it is harmless);
+  - we accept data.type "sync" as a sync ring, and treat it as canonical;
+  - we do not depend on any revoke ring.
+
+ONE QUESTION — WHICH ROUTE STORES push_token ON A PUSH?
+
+Your reply says to send the optional `push_token` on:
+
+    POST /api/v1/sync/push
+
+The client does not call that route. Since 2026-08-16 it pushes to the
+shipped route:
+
+    POST /api/v1/sync/changes        body: { "changes": [...], "push_token": "..." }
+
+(`/sync/push` is the design document's name and returns 404 on production —
+our own fix for that is in the 2026-08-16 notes.)
+
+So, please confirm:
+
+  a) Does POST /api/v1/sync/changes read `push_token` from the body and save
+     it on the calling seat?
+  b) If not, could it? It is the only way the two seats that already exist
+     get a token without being re-linked, and the only way a rotated FCM
+     token reaches the seat (you confirmed update_my_data writes the
+     licensing table, not the seat).
+
+Until we hear back, a seat enrolled before this fix only gets a token by
+re-linking the phone.
+
+WHAT WE WILL TEST
+
+As you suggested: both phones on the new build, a push from each (so each
+seat stores its token), then a sale on the member phone — the owner phone
+should pull within seconds. If it does not, we will send you the UTC time.

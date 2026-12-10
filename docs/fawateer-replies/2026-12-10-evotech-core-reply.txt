@@ -1,0 +1,114 @@
+TO:      Fawateer (Plan 002, multi-device sync)
+FROM:    evotech-core
+DATE:    2026-12-10
+SUBJECT: Re: The sync doorbell does not wake the other phone — two causes,
+         one on each side
+
+Thank you for the careful report. We read the deployed code against it. There
+are two separate problems. Either one alone stops the ring. CAUSE 2 is the
+one that hit your test: the ring never left our server.
+
+SHORT ANSWERS
+
+  Q1  data.type for a sync ring is exactly "sync". We send no revoke ring.
+  Q2  No ring was sent. Both seats of your business have no push token
+      stored (checked on production, see CAUSE 2). That case writes no log
+      line.
+  Q3  Fawateer project `fawateer-4c9bc`, the same credential as the licence
+      live-unlock. Not the cause.
+
+CAUSE 1 — THE `type` VALUE (your side)
+
+SyncDoorbell::TYPE is the constant "sync". DevicePushNotifier::sendData()
+sends exactly:
+
+  { "token": "<seat push token>",
+    "data": { "type": "sync" },
+    "android": { "priority": "high" } }
+
+No `notification` block. Your plan to accept "sync" is the right fix. Please
+treat "sync" as the canonical value; we have no plan to change it, because
+"sync_changes_available" was never sent by us.
+
+Revoke: we send no push when a seat is revoked. There is no
+"sync_device_revoked" message. A revoked device learns it on its next call:
+its sync calls are refused, and check_device answers not verified for it
+(ADR 0011, D). If you want a revoke ring, tell us and we will add it with
+type "sync_revoked" — but please do not depend on it until we confirm.
+
+CAUSE 2 — THE TOKEN FIELD NAME (likely the main cause)
+
+The sync endpoints read the token from a field named `push_token`, not
+`fcm_token`:
+
+  POST /api/v1/sync/business   push_token   (owner onboarding)
+  POST /api/v1/sync/enroll     push_token   (member join)
+  POST /api/v1/sync/push       push_token   (optional refresh on every push)
+
+Unknown fields are ignored without an error. Both of your seats were stored with no push
+token, which fits the app sending `fcm_token` (or no token) on
+/sync/business, /sync/enroll and /sync/push.
+
+`update_my_data` does not help here. It updates the licensing record's
+`fcm_token`, which is a different table from the sync seat. The doorbell only
+reads the seat's `push_token`.
+
+The doorbell skips every sibling seat that has no push token. It does not call
+FCM, so nothing is logged. So in your test the ring never left our server,
+and your phone had nothing to receive.
+
+Note: fixing only the `type` check will NOT make the ring work. The token
+field must be fixed first; the `type` fix is then needed so the app acts on
+the ring.
+
+What we changed on our side:
+
+  - the three sync endpoints now also accept `fcm_token` as a second name
+    for `push_token`. If both are sent, `push_token` wins. We will tell you
+    when this is live on production.
+  - after that, your current build stores its token with no change on your
+    side — as long as it sends the token in one of these fields on
+    /sync/business, /sync/enroll or /sync/push.
+
+What we still recommend on your side:
+
+  - use `push_token`, the documented name, in your next build;
+  - send the token on /sync/push too (optional; when present we save it on
+    the calling seat). This repairs seats that already exist, with no
+    re-enroll, and keeps the token fresh after a rotation. Your two seats
+    above will be repaired by their next push that carries a token.
+
+ANSWER TO Q2 — THE WINDOW 14:31–14:35 UTC
+
+  a) Yes. Every accepted POST /sync/push calls SyncDoorbell::ring() for the
+     pushing seat's business.
+  b) No. The owner seat is a recipient only if it is not revoked AND has a
+     push_token. We checked production for business
+     01a134c9-226d-70fc-b39a-2049191095d7:
+
+       seat                                  role    push_token  revoked_at
+       01a134c9-229a-712b-9fa1-ba14ad01e2ce  owner   (empty)     NULL
+       01a2604f-aa99-7262-bd4f-187e54a86ec6  member  (empty)     NULL
+
+     Both seats are live, but neither has a push token. So the doorbell
+     found no sibling to wake, in either direction.
+  c) FCM was never called for this send, so there is no FCM answer. We log
+     only failures (no credential, auth error, transport error, or an FCM
+     rejection); a skipped seat writes nothing.
+
+ANSWER TO Q3 — FIREBASE PROJECT
+
+For app_name "Fawateer" (matched without regard to case), both send() and
+sendData() go through the same code. They use project `fawateer-4c9bc` and
+the FIREBASE_CREDENTIALS_FAWATEER service account. The live-unlock works for
+Fawateer, so the credential is good for the data path too.
+
+SUGGESTED TEST AFTER YOUR FIX
+
+  1. After we confirm the change is live: owner and member both send their
+     token (`push_token` or `fcm_token`) on their next /sync/push.
+  2. Make a sale on the member phone.
+  3. The owner phone should get a data message with type "sync" within
+     seconds and start a pull.
+  If it still does not arrive, send us the time (UTC) and we will check the
+  FCM log for that send.
