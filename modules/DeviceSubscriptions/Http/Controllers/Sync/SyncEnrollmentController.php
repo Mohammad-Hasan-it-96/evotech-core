@@ -42,6 +42,7 @@ final class SyncEnrollmentController extends SyncController
             'app_name' => ['required', 'string', 'max:50'],
             'device_id' => ['required', 'string', 'max:200'],
             'push_token' => ['nullable', 'string', 'max:255'],
+            'fcm_token' => ['nullable', 'string', 'max:255'],
             'name' => ['sometimes', 'nullable', 'string', 'max:191'],
         ]);
 
@@ -49,7 +50,7 @@ final class SyncEnrollmentController extends SyncController
             $enrolled = $this->enrollment->onboardOwner(
                 (string) $request->string('app_name'),
                 (string) $request->string('device_id'),
-                $request->filled('push_token') ? (string) $request->string('push_token') : null,
+                $this->pushTokenFrom($request),
                 $request->filled('name') ? (string) $request->string('name') : null,
             );
 
@@ -146,6 +147,7 @@ final class SyncEnrollmentController extends SyncController
             'join_token' => ['required', 'string'],
             'device_id' => ['required', 'string', 'max:200'],
             'push_token' => ['nullable', 'string', 'max:255'],
+            'fcm_token' => ['nullable', 'string', 'max:255'],
             'name' => ['sometimes', 'nullable', 'string', 'max:191'],
         ]);
 
@@ -153,7 +155,7 @@ final class SyncEnrollmentController extends SyncController
             $enrolled = $this->enrollment->enroll(
                 (string) $request->string('join_token'),
                 (string) $request->string('device_id'),
-                $request->filled('push_token') ? (string) $request->string('push_token') : null,
+                $this->pushTokenFrom($request),
                 $request->filled('name') ? (string) $request->string('name') : null,
             );
 

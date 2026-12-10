@@ -5,6 +5,7 @@ namespace Modules\DeviceSubscriptions\Http\Controllers\Sync;
 use Closure;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Modules\Core\Http\Responses\ApiResponse;
 use Modules\DeviceSubscriptions\Domain\Contracts\SyncContext;
 use Modules\DeviceSubscriptions\Domain\Exceptions\SyncException;
@@ -89,6 +90,25 @@ abstract class SyncController
     protected function assertOwnedByBusiness(int $businessId): void
     {
         abort_unless($businessId === $this->businessId(), 404);
+    }
+
+    /**
+     * The caller's FCM token for the doorbell, or null when none was sent.
+     *
+     * `push_token` is the documented field. `fcm_token` is accepted as an alias
+     * because the shipped Fawateer build sends the licensing field name here too
+     * (2026-12-10 report): without the alias its seats stored no token and the
+     * doorbell skipped them. When both are sent, `push_token` wins.
+     */
+    protected function pushTokenFrom(Request $request): ?string
+    {
+        foreach (['push_token', 'fcm_token'] as $field) {
+            if ($request->filled($field)) {
+                return (string) $request->string($field);
+            }
+        }
+
+        return null;
     }
 
     /**

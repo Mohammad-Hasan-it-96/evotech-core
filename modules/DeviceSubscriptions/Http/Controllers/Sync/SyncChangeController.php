@@ -39,14 +39,17 @@ final class SyncChangeController extends SyncController
             'changes.*.authored_hlc' => ['required', 'string', 'max:40'],
             'changes.*.payload' => ['nullable', 'array'],
             'push_token' => ['nullable', 'string', 'max:255'],
+            'fcm_token' => ['nullable', 'string', 'max:255'],
         ]);
 
         $businessId = $this->businessId();
         $seatId = $this->seatId();
 
         // Keep the caller's own FCM token fresh so future doorbells reach it.
-        if ($request->filled('push_token')) {
-            DeviceSeat::query()->whereKey($seatId)->update(['push_token' => (string) $request->string('push_token')]);
+        $pushToken = $this->pushTokenFrom($request);
+
+        if ($pushToken !== null) {
+            DeviceSeat::query()->whereKey($seatId)->update(['push_token' => $pushToken]);
         }
 
         $result = $this->changes->push($businessId, $this->nodeId(), $this->changesFrom($request));

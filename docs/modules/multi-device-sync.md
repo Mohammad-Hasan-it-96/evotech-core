@@ -228,7 +228,15 @@ The pusher is never rung back.
 
 This added a `sendData()` method to `DevicePushNotifier` alongside the existing
 tray-notification `send()`; the `push_token` is stored per seat and refreshed on
-enroll and push.
+onboarding (`/sync/business`), enroll and push.
+
+**`fcm_token` is accepted as an alias of `push_token`** on those three endpoints
+(`push_token` wins if both are sent). The shipped Fawateer build sent `fcm_token`
+— the licensing field name — which was silently ignored, so its seats stored no
+token and the doorbell skipped them (2026-12-10, see `docs/fawateer-replies/`).
+Note the two tokens live in different tables: `update_my_data`'s `fcm_token`
+updates the licensing row, never a seat — only these sync endpoints set the
+doorbell token.
 
 ## Schema
 
