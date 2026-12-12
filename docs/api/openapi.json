@@ -8570,6 +8570,13 @@
                                         ],
                                         "maxLength": 255
                                     },
+                                    "fcm_token": {
+                                        "type": [
+                                            "string",
+                                            "null"
+                                        ],
+                                        "maxLength": 255
+                                    },
                                     "changes": {
                                         "type": "array",
                                         "items": {
@@ -8753,6 +8760,13 @@
                                         ],
                                         "maxLength": 255
                                     },
+                                    "fcm_token": {
+                                        "type": [
+                                            "string",
+                                            "null"
+                                        ],
+                                        "maxLength": 255
+                                    },
                                     "name": {
                                         "type": [
                                             "string",
@@ -8808,6 +8822,13 @@
                                         "maxLength": 200
                                     },
                                     "push_token": {
+                                        "type": [
+                                            "string",
+                                            "null"
+                                        ],
+                                        "maxLength": 255
+                                    },
+                                    "fcm_token": {
                                         "type": [
                                             "string",
                                             "null"

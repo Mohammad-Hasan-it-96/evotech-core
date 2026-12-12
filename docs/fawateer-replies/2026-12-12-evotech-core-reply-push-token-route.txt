@@ -1,0 +1,59 @@
+TO:      Fawateer (Plan 002, multi-device sync)
+FROM:    evotech-core
+DATE:    2026-12-12
+SUBJECT: Re: the route for push_token — it is POST /api/v1/sync/changes
+
+Thank you, and sorry for the confusion. Our last reply named the wrong
+route. "/sync/push" is the design name and does not exist on production.
+Everywhere our reply said "/sync/push", please read:
+
+    POST /api/v1/sync/changes
+
+SHORT ANSWER
+
+  a) Yes. POST /api/v1/sync/changes reads `push_token` from the body and
+     saves it on the calling seat. This is live on production today.
+  b) Not needed — it already does.
+
+HOW IT WORKS (as deployed today)
+
+On every accepted POST /api/v1/sync/changes, in this order:
+
+  1. the body is validated;
+  2. if `push_token` is present and not empty, it is saved on the seat
+     that made the call (the seat comes from the sync token, never from
+     the body);
+  3. the changes are recorded;
+  4. the doorbell rings the other live seats that have a token.
+
+So one push from each phone stores that phone's token. A rotated FCM token
+also reaches the seat on the next push. Neither phone needs to be re-linked.
+
+ONE LIMIT TO KNOW
+
+The token is saved only when the push is accepted. The route requires at
+least one change: a body with an empty `changes` array is refused with 422,
+and then nothing is saved — not the token either.
+
+So a seat stores its token on its first push that carries a real change
+(for example, its first sale or edit after the update). A phone that makes
+no changes keeps no token until it does. Until then it still converges
+through your 5-minute timer, but it is not rung.
+
+ABOUT `fcm_token`
+
+Today the sync routes ignore `fcm_token`, as you say. We have a change ready
+that also accepts `fcm_token` as a second name on /sync/business,
+/sync/enroll and /sync/changes. It is not deployed yet. When it is,
+`push_token` still wins if both are sent — so sending both stays harmless,
+and nothing changes for your new build. Please keep `push_token` as the
+field you depend on.
+
+YOUR TEST PLAN
+
+Your plan is right. One detail: in step "a push from each", make sure each
+push carries at least one change, so the token is saved. Then a sale on the
+member phone should make the owner phone pull within seconds.
+
+If it does not, send us the UTC time. We can then check on our side
+whether each seat holds a token, and look at any FCM errors for that send.
