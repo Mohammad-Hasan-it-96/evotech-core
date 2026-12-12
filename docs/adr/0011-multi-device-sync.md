@@ -1,6 +1,6 @@
 # ADR 0011 — Multi-device sync for Fawateer (business-scoped device fleets)
 
-- **Status:** Proposed
+- **Status:** Accepted — implemented (PRs #28–#38); see `docs/modules/multi-device-sync.md`
 - **Date:** 2026-07-27 (revised 2026-07-28 and 2026-07-29, folding in the Fawateer app session's replies)
 - **Deciders:** Founder/CTO, Platform architect
 - **Supersedes / superseded by:** —

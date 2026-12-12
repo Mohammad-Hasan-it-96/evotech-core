@@ -1,8 +1,8 @@
 # EVOTECH Platform — Roadmap
 
 > The project's official roadmap. Read alongside the binding constitution [`ARCHITECTURE.md`](./ARCHITECTURE.md).
-> **Last updated:** 2026-07-22 · **Status:** Phases 0–5 complete & verified; Phase 6 in progress — the **Download Center** is done & verified (now with per-platform variants + server-side artifact import); **Phase 7 (App APIs & Fawateer go-live) in progress** — Fawateer's Android builds are shippable through the Download Center; the remaining work is repointing the shipped app's config source at the live API. *(Phase 5's live Stripe adapter is scaffolded per [ADR 0009](adr/0009-stripe-live-gateway.md) — enabling it in production needs credentials + a webhook-security review.)*
-> **~263 backend test methods** across 15 modules.
+> **Last updated:** 2026-12-05 · **Status:** Phases 0–5 complete & verified; Phase 6 in progress — the **Download Center** is done & verified (now with per-platform variants + server-side artifact import); **Phase 7 (App APIs & Fawateer go-live) in progress** — Fawateer's Android builds are shippable through the Download Center; the remaining work is repointing the shipped app's config source at the live API. Since then `DeviceSubscriptions` added multi-device sync (ADR 0011), referrals (ADR 0012), public statement links (ADR 0013) and a third device app, دفتر حسابات (`daftar_hesabat`). *(Phase 5's live Stripe adapter is scaffolded per [ADR 0009](adr/0009-stripe-live-gateway.md) — enabling it in production needs credentials + a webhook-security review.)*
+> **~439 backend test methods** across 15 modules (259 of them in `DeviceSubscriptions`).
 
 ---
 
@@ -21,7 +21,7 @@ Decoupled, on a **single domain** via free subdomains:
 
 | Part | Address | Tech | Repo | Hosting |
 |------|---------|------|------|---------|
-| Website | `evotech.<domain>` | Next.js 16 | `evotech-web` | Contabo VPS (PM2 + Nginx) |
+| Website | `evotech.<domain>` | Next.js 16 | `evotech-web` | Contabo VPS (Nginx + `deploy.sh`) |
 | API | `api.evotech.<domain>` | Laravel 12 | `evotech-core` | Contabo VPS |
 | Dashboard | `app.evotech.<domain>` | Next.js 16 | `evotech-web` (route group) | Contabo VPS |
 
@@ -88,7 +88,7 @@ Download Center, IoT / smart controllers, future SaaS products — per the const
   - **Private storage + signed delivery**: artifacts live on a private disk (`s3`-ready by env), delivered via **short-lived signed URLs** — never a public path; expired/tampered links `403`. There is also a **permanent public `downloads.latest` route** that resolves to whatever is currently published (for config files apps cache and keep on-device for weeks). Every link minted is recorded to an immutable `download_events` ledger. ✅
   - **Product self-update** (`auth:product`, ADR 0004): `GET /api/v1/product/releases/latest` (auto-update check) + a scoped signed-link endpoint; a product only ever sees its own product's artifacts (cross-product `404`). ✅
   - Docs: [`docs/modules/downloads.md`](modules/downloads.md). Quality: **41 module test methods**, Larastan max, Pint, OpenAPI regenerated.
-- **API — `DeviceSubscriptions`** module ([ADR 0010](adr/0010-device-subscriptions-module.md)): device-keyed subscriptions for **shipped consumer apps** (subscriber = a **device**, not a Company) — the successor to the legacy SmartAgent backend. Legacy `/api/*` compatibility shim + versioned twins, non-tenant. Built out considerably since scaffolding: **remote-config generation** (`GET /api/{slug}/remote-config` builds the startup payload from the `device_apps` row rather than a hand-edited Drive JSON — `latest_version`, per-ABI download links derived from the Download Center, update notes, support channels, all shaped to the shipped parsers' quirks), a **dashboard catalog editor** (apps + plans, shared vs per-app), **operator fulfilment** (activate/decline/delete a device purchase request), and **real FCM push** per Firebase project. **105 module test methods.** Docs: [`docs/modules/DeviceSubscriptions.md`](modules/DeviceSubscriptions.md). 🚧 *App cutover pending — see Phase 7.*
+- **API — `DeviceSubscriptions`** module ([ADR 0010](adr/0010-device-subscriptions-module.md)): device-keyed subscriptions for **shipped consumer apps** (subscriber = a **device**, not a Company) — the successor to the legacy SmartAgent backend. Legacy `/api/*` compatibility shim + versioned twins, non-tenant. Built out considerably since scaffolding: **remote-config generation** (`GET /api/{slug}/remote-config` builds the startup payload from the `device_apps` row rather than a hand-edited Drive JSON — `latest_version`, per-ABI download links derived from the Download Center, update notes, support channels, all shaped to the shipped parsers' quirks), a **dashboard catalog editor** (apps + plans, shared vs per-app), **operator fulfilment** (activate/decline/delete a device purchase request), and **real FCM push** per Firebase project. Since 2026-07-22 it also has: **multi-device sync** for Fawateer — one business, many device seats, a per-device `auth:device-sync` guard, owner onboarding, bootstrap snapshot, change-log retention ([ADR 0011](adr/0011-multi-device-sync.md), [`docs/modules/multi-device-sync.md`](modules/multi-device-sync.md)); **referrals** — a free month per paying invitee ([ADR 0012](adr/0012-device-referrals.md)); **public read-only statement links** a shop can share with a debtor, shown on `evotech-web` at `/s/{token}` ([ADR 0013](adr/0013-device-statement-links.md)); and **دفتر حسابات** (`daftar_hesabat`) as a third device app with its own catalog. **259 module test methods.** Docs: [`docs/modules/DeviceSubscriptions.md`](modules/DeviceSubscriptions.md). 🚧 *App cutover pending — see Phase 7.*
 - **Remaining in Phase 6:** IoT / smart controllers (largely covered by Phase 4's signed offline tokens + device activation — additive telemetry/firmware channels), future SaaS products.
 
 ### 🚧 Phase 7 — App APIs & Fawateer go-live (in progress)
@@ -110,6 +110,8 @@ published through the Download Center on production, and the remote-config endpo
 their permanent download links automatically. The operator console (activate/decline/delete)
 and the plans/apps catalog editor are live.
 
+**Progress (later):** `evotech-web` now serves `/config/<app>.json` (fawateer, smartagent, daftar) from `GET /api/{slug}/remote-config`, with a committed fallback, so dashboard edits reach any build that reads that URL. See [`GO-LIVE-FAWATEER.md`](./GO-LIVE-FAWATEER.md) for pointing the app's `_configUrl` at it.
+
 **The one blocker left is the config *source cutover*.** The shipped Fawateer build reads its
 startup config from a **static/Drive JSON** (historically `harrypotter.foodsalebot.com` / a
 Google Drive file), *not* from this API's `GET /api/fawateer/remote-config`. Until that source
@@ -127,8 +129,8 @@ that renders the builder's payload to that static location on every catalog chan
 Each phase ends with a **demoable/deployable output** before moving on. We work **step by step**, reviewing at each stop. Any significant architectural decision is recorded as an ADR in [`adr/`](./adr/) before implementation (constitution §18).
 
 ## Open items carried forward
-- **Deploy Phase 1 website** to the Contabo VPS (needs your VPS/domain access).
-- **PHP 8.4 toolchain upgrade** on the local machine (currently 8.2; Laravel 12 runs fine on 8.2, CI enforces 8.4).
+- ~~**Deploy Phase 1 website** to the Contabo VPS~~ — done: `evotech-web` auto-deploys to `evotech-sys.com` on merge to `main`.
+- **PHP 8.4 toolchain upgrade** on the local machine (currently 8.3; Laravel 12 runs fine on 8.2, CI enforces 8.4).
 - **Fawateer config-source cutover** (Phase 7 blocker above) — repoint the shipped app's config URL at `/api/fawateer/remote-config`, or generate the static file from the `device_apps` row.
 
 ## Known limitations & recommendations (2026-07-22 review)

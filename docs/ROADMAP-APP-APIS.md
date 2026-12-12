@@ -71,7 +71,9 @@ and tested through Phases 2–6.
 | **SmartAgent** (المندوب الذكي) | **A** | Shipped. Migration to evotech-core scaffolded (ADR 0010); cutover pending |
 | **Fawateer** (فواتير) | **A** | Shipped/complete. **Deliberately reuses the SmartAgent contract** — see §2 |
 | Restaurant / IoT / future SaaS | **B** | Built (Licenses + Gateway + Downloads) |
-| Future Fawateer cloud sync / Web | **B** | Not started — see Phase E |
+| Fawateer multi-device sync | **B** (own `auth:device-sync` guard) | Built — [ADR 0011](./adr/0011-multi-device-sync.md), [`modules/multi-device-sync.md`](./modules/multi-device-sync.md) |
+| **دفتر حسابات** (`daftar_hesabat`) | **A** | Built — own catalog, referrals (ADR 0012), statement links (ADR 0013) |
+| Future Fawateer Web | **B** | Not started — see Phase E |
 
 ---
 
