@@ -14,8 +14,8 @@ use Tests\TestCase;
  * The change log — push and pull (ADR 0011, §7–§9). Pins the two clocks staying
  * apart: `seq` is server-assigned, monotonic and the only paging key; `authored_hlc`
  * is the device clock and the only conflict-resolution key. Also covers the no-echo
- * filter, the examined-not-returned watermark, per-business isolation, and the
- * data-only doorbell.
+ * filter and its one exception (`include_own`, 9a), the examined-not-returned
+ * watermark, per-business isolation, and the data-only doorbell.
  */
 class DeviceSyncPushPullTest extends TestCase
 {
@@ -124,6 +124,79 @@ class DeviceSyncPushPullTest extends TestCase
             ->assertJsonCount(0, 'data')
             ->assertJsonPath('meta.next_cursor', 2)
             ->assertJsonPath('meta.has_more', false);
+    }
+
+    public function test_include_own_gives_a_restored_phone_its_own_rows_back(): void
+    {
+        $owner = $this->establishOwner();
+        $member = $this->enrollMember($owner->seat->business, 'member');
+
+        // Seq 1 is in the owner's backup. Seqs 2-4 were made after it.
+        $this->push($owner->plaintext, [$this->change('own-1', 'hlc-001')])->assertCreated();
+        $this->push($owner->plaintext, [$this->change('own-2', 'hlc-002')])->assertCreated();
+        $this->push($member->plaintext, [$this->change('member-3', 'hlc-003')])->assertCreated();
+        $this->push($owner->plaintext, [$this->change('own-4', 'hlc-004')])->assertCreated();
+
+        // The phone is restored from that backup, so it pulls again from seq 1. A
+        // normal pull skips its own two sales without an error.
+        $normal = $this->syncGet('/api/v1/sync/changes?cursor=1', $owner->plaintext)->assertOk();
+        $this->assertSame(['member-3'], array_column($this->jsonArray($normal, 'data'), 'row_uuid'));
+        $normal->assertJsonPath('meta.include_own', false);
+
+        // With include_own the page has them too, in log order.
+        $full = $this->syncGet('/api/v1/sync/changes?cursor=1&include_own=1', $owner->plaintext)->assertOk();
+        $this->assertSame(['own-2', 'member-3', 'own-4'], array_column($this->jsonArray($full, 'data'), 'row_uuid'));
+        $full->assertJsonPath('meta.include_own', true)
+            ->assertJsonPath('meta.next_cursor', 4)
+            ->assertJsonPath('meta.has_more', false);
+    }
+
+    public function test_include_own_pages_through_the_log_without_a_gap(): void
+    {
+        $owner = $this->establishOwner();
+
+        $this->push($owner->plaintext, array_map(
+            fn (int $i): array => $this->change("row-{$i}", "hlc-00{$i}"),
+            range(1, 5),
+        ))->assertCreated();
+
+        $seen = [];
+        $cursor = 0;
+
+        do {
+            $page = $this->syncGet("/api/v1/sync/changes?cursor={$cursor}&limit=2&include_own=1", $owner->plaintext)
+                ->assertOk();
+
+            $seen[] = array_column($this->jsonArray($page, 'data'), 'seq');
+            $cursor = $this->jsonInt($page, 'meta.next_cursor');
+        } while ($page->json('meta.has_more') === true);
+
+        $this->assertSame([[1, 2], [3, 4], [5]], $seen);
+    }
+
+    public function test_include_own_never_reaches_into_another_business(): void
+    {
+        $businessA = $this->establishOwner(ownerLabel: 'owner-a');
+        $businessB = $this->establishOwner(ownerLabel: 'owner-b');
+
+        $this->push($businessA->plaintext, [$this->change('a-row', 'hlc-001')])->assertCreated();
+
+        $this->syncGet('/api/v1/sync/changes?include_own=1', $businessB->plaintext)
+            ->assertOk()
+            ->assertJsonCount(0, 'data');
+    }
+
+    public function test_include_own_accepts_only_one_or_zero(): void
+    {
+        $owner = $this->establishOwner();
+
+        // Refused, not ignored: an app that misspells the value must hear about it,
+        // or it would believe that it had everything back.
+        $this->syncGet('/api/v1/sync/changes?include_own=yes', $owner->plaintext)->assertStatus(422);
+
+        $this->syncGet('/api/v1/sync/changes?include_own=0', $owner->plaintext)
+            ->assertOk()
+            ->assertJsonPath('meta.include_own', false);
     }
 
     public function test_two_businesses_never_see_each_others_changes(): void

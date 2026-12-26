@@ -100,8 +100,12 @@ final class SyncChangeService
      * to the top of that window, then drop the caller's own echoed rows from what
      * we return. A page made entirely of the device's own changes therefore still
      * advances the cursor instead of being re-served forever.
+     *
+     * `$includeOwn` keeps the caller's own rows in the page (§9a). After a restore
+     * the phone has lost the rows it made since its backup, and this log still has
+     * them. Paging and the cursor-too-old check are the same either way.
      */
-    public function pull(int $businessId, string $originDevice, int $cursor, int $limit): PullPage
+    public function pull(int $businessId, string $originDevice, int $cursor, int $limit, bool $includeOwn = false): PullPage
     {
         // Fallen off the retained window (§14): the device's cursor sits below the
         // pruned watermark, so the changes it still needs (cursor+1 … pruned) are
@@ -135,12 +139,13 @@ final class SyncChangeService
         // Highest seq we looked at — the watermark, regardless of what we return.
         $nextCursor = (int) $examined->last()->seq;
 
-        // No-echo: never hand a device back its own changes (§9).
-        $changes = array_values(
-            $examined->reject(fn (DeviceChange $c): bool => $c->origin_device === $originDevice)->all()
-        );
+        // No-echo: never hand a device back its own changes (§9), unless it asks
+        // for them to catch up after a restore (§9a).
+        $changes = $includeOwn
+            ? $examined
+            : $examined->reject(fn (DeviceChange $c): bool => $c->origin_device === $originDevice);
 
-        return new PullPage($changes, $nextCursor, $hasMore);
+        return new PullPage(array_values($changes->all()), $nextCursor, $hasMore);
     }
 
     /**

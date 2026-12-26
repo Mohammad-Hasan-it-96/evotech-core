@@ -217,6 +217,10 @@ Route::prefix('api/v1/sync')
                 ->name('join-tokens.bootstrap');
             Route::get('devices', [SyncEnrollmentController::class, 'devices'])
                 ->name('devices.index');
+            // The calling phone's own seat, for any role. It must stay above
+            // `devices/{seat}`, which would read "me" as a seat id and answer 404.
+            Route::patch('devices/me', [SyncEnrollmentController::class, 'updateOwnDevice'])
+                ->name('devices.me');
             Route::patch('devices/{seat}', [SyncEnrollmentController::class, 'renameDevice'])
                 ->name('devices.rename');
             Route::delete('devices/{seat}', [SyncEnrollmentController::class, 'revokeDevice'])

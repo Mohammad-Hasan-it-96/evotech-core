@@ -68,7 +68,14 @@ final class SyncChangeController extends SyncController
         ], status: 201);
     }
 
-    /** GET /api/v1/sync/changes — pull changes this device has not yet seen. */
+    /**
+     * GET /api/v1/sync/changes — pull changes this device has not yet seen.
+     *
+     * With `include_own=1` the page also holds the caller's own rows, for the one
+     * catch-up after a restore (ADR 0011, 9a). `meta.include_own` is in every
+     * answer, so an app can tell a server that applied the parameter from an older
+     * one that silently ignored it.
+     */
     public function pull(Request $request): JsonResponse
     {
         $maxLimit = Config::integer('device-subscriptions.sync.pull_max_limit');
@@ -77,14 +84,18 @@ final class SyncChangeController extends SyncController
         $request->validate([
             'cursor' => ['nullable', 'integer', 'min:0'],
             'limit' => ['nullable', 'integer', 'min:1', 'max:'.$maxLimit],
+            'include_own' => ['nullable', 'boolean'],
         ]);
 
         return $this->guardSync(function () use ($request, $defaultLimit): JsonResponse {
+            $includeOwn = $request->boolean('include_own');
+
             $page = $this->changes->pull(
                 $this->businessId(),
                 $this->nodeId(),
                 $request->integer('cursor'),
                 $request->integer('limit', $defaultLimit),
+                $includeOwn,
             );
 
             return ApiResponse::success(
@@ -100,6 +111,7 @@ final class SyncChangeController extends SyncController
                 meta: [
                     'next_cursor' => $page->nextCursor,
                     'has_more' => $page->hasMore,
+                    'include_own' => $includeOwn,
                 ],
             );
         });
