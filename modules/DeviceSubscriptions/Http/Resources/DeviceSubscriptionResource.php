@@ -42,6 +42,9 @@ class DeviceSubscriptionResource extends JsonResource
             'status' => $this->status,
             'requested_plan' => $this->requested_plan,
             'contact_method' => $this->contact_method,
+            // Linked to a multi-device shop, so the console can offer a recovery code
+            // for it (ADR 0011, 5c).
+            'has_shop' => $this->business_id !== null,
             // Referrals (ADR 0012). `referred_by` and the count appear only when the
             // query loaded them (the console listing does), to keep this N+1-free.
             'referral_code' => $this->referral_code,

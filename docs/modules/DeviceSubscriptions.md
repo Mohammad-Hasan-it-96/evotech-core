@@ -102,6 +102,8 @@ at `evotech-web` `/dashboard/devices`:
 | POST | `/api/v1/device-subscriptions/{deviceSubscription}/activate` | Activate/extend. **Closes the pending request** (`status → null`); `requested_plan` is kept, since the operator may sell a different plan. |
 | POST | `/api/v1/device-subscriptions/{deviceSubscription}/decline` | Reject the request (`status → declined`). **Touches nothing else** — a device holding a trial or a paid plan keeps it. 422 unless a request is actually open. |
 | DELETE | `/api/v1/device-subscriptions/{deviceSubscription}` | Remove a row. 422 for a device that still has access unless `?force=true`. |
+| POST | `/api/v1/device-subscriptions/{deviceSubscription}/recovery-code` | A one-time code that gives a multi-device shop its main phone back, or moves it to a new one. Only for rows with `has_shop: true`. Send it to `send_to`, never to the person who is asking. See [`multi-device-sync.md`](multi-device-sync.md#proof-and-recovery-codes-5c). |
+| PATCH | `/api/v1/device-subscriptions/{deviceSubscription}/shop-phone` | The number those codes go to. Not the profile's `phone`. |
 
 The catalog editor behind `/dashboard/plans`:
 

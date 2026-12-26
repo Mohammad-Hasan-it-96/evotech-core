@@ -216,7 +216,7 @@ class DeviceSyncSeatNameTest extends TestCase
         $this->assertSame('الكاشير', $b->seat->refresh()->name);
     }
 
-    public function test_a_reinstall_does_not_clobber_an_owner_chosen_name(): void
+    public function test_linking_again_does_not_clobber_an_owner_chosen_name(): void
     {
         $deviceId = $this->deviceId('owner');
         $this->licensedDevice($deviceId);
@@ -231,13 +231,13 @@ class DeviceSyncSeatNameTest extends TestCase
 
         $this->syncPatch("/api/v1/sync/devices/{$seatUuid}", ['name' => 'المالك'], $ownerToken)->assertOk();
 
-        // A reinstall re-onboards and re-proposes the phone model — the owner's
-        // chosen name must win.
-        $this->postJson('/api/v1/sync/business', [
+        // The phone links again and re-proposes its model — the owner's chosen name
+        // must win.
+        $this->syncPost('/api/v1/sync/business', [
             'app_name' => 'Fawateer',
             'device_id' => $deviceId,
             'name' => 'Samsung SM-A125',
-        ])
+        ], $ownerToken)
             ->assertCreated()
             ->assertJsonPath('data.seat.name', 'المالك');
     }

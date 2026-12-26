@@ -70,12 +70,19 @@ return [
      * `credentials` is an absolute path to the service-account JSON — keep it
      * OUTSIDE the repo (it holds a private key) and never commit it. Leave the
      * env unset and pushes for that app no-op with a warning.
+     *
+     * `sync_retention_days` — optional. How long the app's sync change log is kept
+     * (ADR 0011, Decision 14). **Omit it and the app gets `sync.retention_days`
+     * below.** Never set it longer than the app's published privacy text promises.
      */
     'apps' => [
         'Fawateer' => [
             'label' => 'فواتير',
             'trial_days' => 30,
             'slug' => 'fawateer',
+            // Agreed with the app on 2026-12-26: a phone that restores an old backup
+            // can still catch up from the log.
+            'sync_retention_days' => (int) env('DEVICE_SYNC_RETENTION_DAYS_FAWATEER', 180),
             // 'plans' => [...],  // ← per-app catalog; omitted = the shared list below.
             'firebase' => [
                 'project_id' => env('FIREBASE_PROJECT_ID_FAWATEER', 'fawateer-4c9bc'),
@@ -167,6 +174,10 @@ return [
          * window cannot catch up incrementally and re-bootstraps via a snapshot.
          * 0 disables pruning (keep the whole log). Wide by default — a phone away
          * for two months is a re-provision, not a routine sync.
+         *
+         * An app can have its own number: `apps.<name>.sync_retention_days`. Do not
+         * raise this shared one: the published privacy text of `daftar_hesabat`
+         * promises 60 days.
          */
         'retention_days' => (int) env('DEVICE_SYNC_RETENTION_DAYS', 60),
         'default_allowance' => (int) env('DEVICE_SYNC_DEFAULT_ALLOWANCE', 1),

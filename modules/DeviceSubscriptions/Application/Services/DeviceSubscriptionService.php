@@ -9,7 +9,6 @@ use Modules\DeviceSubscriptions\Application\DTO\DeviceEffectiveStatus;
 use Modules\DeviceSubscriptions\Domain\Contracts\DevicePushNotifier;
 use Modules\DeviceSubscriptions\Domain\Events\DeviceActivated;
 use Modules\DeviceSubscriptions\Domain\Models\DeviceBusiness;
-use Modules\DeviceSubscriptions\Domain\Models\DevicePlan;
 use Modules\DeviceSubscriptions\Domain\Models\DeviceSeat;
 use Modules\DeviceSubscriptions\Domain\Models\DeviceSubscription;
 
@@ -336,11 +335,9 @@ final class DeviceSubscriptionService
      * Carry an owner's renewal onto its business (ADR 0011, Decision 2).
      *
      * The business holds the authoritative expiry / plan / verification for every
-     * seat, so activating the device that owns it must update the business too.
-     * The allowance only ever GROWS here (a tier upgrade adds phones); it is never
-     * shrunk on activation, so a downgrade can never strand an already-enrolled
-     * phone mid-shift. A device with no business (every plain licensing device) is
-     * left untouched.
+     * seat, so activating the device that owns it must update the business too
+     * ({@see DeviceBusiness::takePlan()}). A device with no business (every plain
+     * licensing device) is left untouched.
      */
     private function propagateActivationToBusiness(DeviceSubscription $device, string $planId, Carbon $expiresAt): void
     {
@@ -348,22 +345,7 @@ final class DeviceSubscriptionService
             return;
         }
 
-        $business = $device->business()->first();
-
-        if (! $business instanceof DeviceBusiness) {
-            return;
-        }
-
-        $resolved = DevicePlan::allowanceFor($planId, (string) $device->app_name);
-
-        $business->update([
-            'is_verified' => true,
-            'plan_id' => $planId,
-            'expires_at' => $expiresAt,
-            'device_allowance' => $resolved !== null
-                ? max($business->device_allowance, $resolved)
-                : $business->device_allowance,
-        ]);
+        $device->business()->first()?->takePlan($planId, $expiresAt);
     }
 
     /**

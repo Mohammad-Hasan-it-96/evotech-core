@@ -7,12 +7,14 @@ use Modules\DeviceSubscriptions\Http\Controllers\DeviceAdminController;
 use Modules\DeviceSubscriptions\Http\Controllers\DeviceCatalogController;
 use Modules\DeviceSubscriptions\Http\Controllers\DeviceController;
 use Modules\DeviceSubscriptions\Http\Controllers\DeviceNotificationController;
+use Modules\DeviceSubscriptions\Http\Controllers\DeviceShopController;
 use Modules\DeviceSubscriptions\Http\Controllers\DeviceStatementAdminController;
 use Modules\DeviceSubscriptions\Http\Controllers\DeviceStatementController;
 use Modules\DeviceSubscriptions\Http\Controllers\PlanController;
 use Modules\DeviceSubscriptions\Http\Controllers\Sync\BootstrapDownloadController;
 use Modules\DeviceSubscriptions\Http\Controllers\Sync\SyncChangeController;
 use Modules\DeviceSubscriptions\Http\Controllers\Sync\SyncEnrollmentController;
+use Modules\DeviceSubscriptions\Http\Middleware\RejectRevokedSeat;
 
 /*
  * DeviceSubscriptions routes (ADR 0010).
@@ -136,6 +138,13 @@ Route::prefix('api/v1')
         Route::delete('device-subscriptions/{deviceSubscription}', [DeviceAdminController::class, 'destroyV1'])
             ->name('device-subscriptions.destroy');
 
+        // The shop behind a device (ADR 0011, 5c): a recovery code for a main phone
+        // that lost its shop, and the only number such a code may be sent to.
+        Route::post('device-subscriptions/{deviceSubscription}/recovery-code', [DeviceShopController::class, 'createRecoveryCode'])
+            ->name('device-subscriptions.recovery-code.store');
+        Route::patch('device-subscriptions/{deviceSubscription}/shop-phone', [DeviceShopController::class, 'updatePhone'])
+            ->name('device-subscriptions.shop-phone.update');
+
         // Shared statement links (ADR 0013): what a device has shared, and stopping one.
         Route::get('device-subscriptions/{deviceSubscription}/statements', [DeviceStatementAdminController::class, 'index'])
             ->name('device-subscriptions.statements.index');
@@ -193,7 +202,8 @@ Route::prefix('api/v1/sync')
     ->group(function (): void {
         // Public owner-onboarding: a licensed device stands up its sync business
         // and gets its owner seat token (authenticated by its licensing identity,
-        // it has no seat yet). The head of the enrollment chain.
+        // it has no seat yet). The head of the enrollment chain. A device that already
+        // is a main phone must prove it, with its token or a recovery code (5c).
         Route::post('business', [SyncEnrollmentController::class, 'establish'])
             ->middleware('throttle:sync')
             ->name('business.establish');
@@ -208,8 +218,9 @@ Route::prefix('api/v1/sync')
             ->middleware('signed')
             ->name('bootstrap');
 
-        // Everything else: per-device seat auth + per-seat rate limit.
-        Route::middleware(['auth:device-sync', 'throttle:sync'])->group(function (): void {
+        // Everything else: per-device seat auth + per-seat rate limit. A removed phone
+        // is told so (DEVICE_REVOKED) before the guard answers a plain 401.
+        Route::middleware([RejectRevokedSeat::class, 'auth:device-sync', 'throttle:sync'])->group(function (): void {
             // Owner-only seat administration (enforced in the controller).
             Route::post('join-tokens', [SyncEnrollmentController::class, 'mintJoinToken'])
                 ->name('join-tokens.mint');

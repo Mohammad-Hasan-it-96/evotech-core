@@ -17,6 +17,7 @@ use Modules\DeviceSubscriptions\Domain\Contracts\DevicePushNotifier;
 use Modules\DeviceSubscriptions\Domain\Contracts\SyncContext;
 use Modules\DeviceSubscriptions\Domain\Models\DeviceSeat;
 use Modules\DeviceSubscriptions\Infrastructure\Auth\RequestSyncContext;
+use Modules\DeviceSubscriptions\Infrastructure\Auth\SyncRequestToken;
 use Modules\DeviceSubscriptions\Infrastructure\Push\FirebasePushNotifier;
 use Modules\DeviceSubscriptions\Infrastructure\Push\NullPushNotifier;
 use Modules\Downloads\Domain\Events\ReleasePublished;
@@ -77,13 +78,9 @@ final class DeviceSubscriptionsServiceProvider extends BaseModuleServiceProvider
         // This is where cross-business isolation begins: the resolved seat carries
         // the only business scope the request is ever trusted with (Decision 4).
         Auth::viaRequest('device-sync-token', function (Request $request): ?DeviceSeat {
-            $token = $request->bearerToken() ?? $request->header('X-Sync-Token');
+            $token = SyncRequestToken::from($request);
 
-            if (! is_string($token) || $token === '') {
-                return null;
-            }
-
-            return app(SyncEnrollmentService::class)->authenticate($token);
+            return $token !== null ? app(SyncEnrollmentService::class)->authenticate($token) : null;
         });
     }
 }

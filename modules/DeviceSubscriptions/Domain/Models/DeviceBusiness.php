@@ -17,6 +17,7 @@ use Modules\Core\Domain\Concerns\HasUuid;
  * @property int $id
  * @property string $uuid
  * @property string $app_name
+ * @property string|null $owner_phone
  * @property bool $is_verified
  * @property Carbon|null $expires_at
  * @property Carbon|null $trial_expires_at
@@ -32,6 +33,9 @@ class DeviceBusiness extends Model
     use HasUuid;
 
     /**
+     * `owner_phone` is left out on purpose: recovery codes are sent to it, so only the
+     * shop's creation and the staff route may write it (ADR 0011, 5c).
+     *
      * @var list<string>
      */
     protected $fillable = [
@@ -87,6 +91,24 @@ class DeviceBusiness extends Model
         return $this->trial_expires_at !== null
             && $this->plan_id === null
             && $this->isActive();
+    }
+
+    /**
+     * Take over a paid plan (ADR 0011, Decision 2). The allowance only ever GROWS here
+     * (a tier upgrade adds phones); it never shrinks, so a downgrade cannot strand an
+     * already-enrolled phone mid-shift.
+     */
+    public function takePlan(string $planId, ?Carbon $expiresAt): void
+    {
+        $this->update([
+            'is_verified' => true,
+            'plan_id' => $planId,
+            'expires_at' => $expiresAt,
+            'device_allowance' => max(
+                $this->device_allowance,
+                DevicePlan::allowanceFor($planId, $this->app_name) ?? 0,
+            ),
+        ]);
     }
 
     /**

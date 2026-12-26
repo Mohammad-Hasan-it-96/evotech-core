@@ -7,9 +7,13 @@ use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Config;
 use Modules\Core\Http\Responses\ApiResponse;
+use Modules\DeviceSubscriptions\Application\DTO\EnrolledSeat;
 use Modules\DeviceSubscriptions\Application\Services\SyncEnrollmentService;
+use Modules\DeviceSubscriptions\Application\Services\SyncRecoveryService;
+use Modules\DeviceSubscriptions\Application\Support\RecoveryAttemptLimiter;
 use Modules\DeviceSubscriptions\Domain\Contracts\SyncContext;
 use Modules\DeviceSubscriptions\Domain\Models\DeviceSeat;
+use Modules\DeviceSubscriptions\Infrastructure\Auth\SyncRequestToken;
 
 /**
  * Enrollment and seat management for multi-device sync (ADR 0011, Decisions 3, 5, 13).
@@ -22,19 +26,27 @@ use Modules\DeviceSubscriptions\Domain\Models\DeviceSeat;
  */
 final class SyncEnrollmentController extends SyncController
 {
-    public function __construct(SyncContext $context, private readonly SyncEnrollmentService $enrollment)
-    {
+    public function __construct(
+        SyncContext $context,
+        private readonly SyncEnrollmentService $enrollment,
+        private readonly SyncRecoveryService $recovery,
+        private readonly RecoveryAttemptLimiter $recoveryAttempts,
+    ) {
         parent::__construct($context);
     }
 
     /**
      * POST /api/v1/sync/business — owner onboarding (public, licensing identity).
      *
-     * Stands up (or recovers) the caller device's sync business and returns its
-     * owner seat token. This is the entry point for the whole feature: it is what
-     * a licensed single device calls to enable multi-device, before any join token
-     * or seat exists. Authenticated by the device's licensing identity, not a sync
-     * seat (it has none yet).
+     * Stands up the caller device's sync business and returns its owner seat token.
+     * This is the entry point for the whole feature: it is what a licensed single
+     * device calls to enable multi-device, before any join token or seat exists.
+     * Authenticated by the device's licensing identity, not a sync seat (it has none
+     * yet).
+     *
+     * A device that already is the main phone of a shop must prove it (ADR 0011, 5c):
+     * with its current sync token as Bearer, or with a `recovery_code` from support.
+     * If a code is sent, only the code decides.
      */
     public function establish(Request $request): JsonResponse
     {
@@ -44,15 +56,28 @@ final class SyncEnrollmentController extends SyncController
             'push_token' => ['nullable', 'string', 'max:255'],
             'fcm_token' => ['nullable', 'string', 'max:255'],
             'name' => ['sometimes', 'nullable', 'string', 'max:191'],
+            'recovery_code' => ['nullable', 'string', 'max:255'],
         ]);
 
         return $this->guardSync(function () use ($request): JsonResponse {
-            $enrolled = $this->enrollment->onboardOwner(
-                (string) $request->string('app_name'),
-                (string) $request->string('device_id'),
-                $this->pushTokenFrom($request),
-                $request->filled('name') ? (string) $request->string('name') : null,
-            );
+            $appName = (string) $request->string('app_name');
+            $deviceId = (string) $request->string('device_id');
+            $pushToken = $this->pushTokenFrom($request);
+            $name = $request->filled('name') ? (string) $request->string('name') : null;
+
+            $enrolled = $request->filled('recovery_code')
+                ? $this->recoveryAttempts->guard(
+                    $deviceId,
+                    (string) $request->ip(),
+                    fn (): EnrolledSeat => $this->recovery->recover(
+                        $appName,
+                        $deviceId,
+                        (string) $request->string('recovery_code'),
+                        $pushToken,
+                        $name,
+                    ),
+                )
+                : $this->enrollment->onboardOwner($appName, $deviceId, $pushToken, $name, SyncRequestToken::from($request));
 
             $enrolled->seat->loadMissing('business');
 
@@ -186,16 +211,20 @@ final class SyncEnrollmentController extends SyncController
      * render "N of M phones used" from the SERVER's numbers, not a value cached at
      * enrollment. `seats_used` is the active (non-revoked) seat count — the same
      * figure the allowance check enforces against — so the two numbers always agree.
+     *
+     * `device_id` is filled only on the caller's own row and null on the others, which
+     * are identified by `uuid`: a phone needs no other phone's id (ADR 0011, 5c).
      */
     public function devices(): JsonResponse
     {
         $business = $this->business();
         $seats = $this->enrollment->seatsFor($business);
+        $ownSeatId = $this->seatId();
 
         return ApiResponse::success(
             $seats->map(fn (DeviceSeat $seat): array => [
                 'uuid' => $seat->uuid,
-                'device_id' => $seat->device_id,
+                'device_id' => $seat->id === $ownSeatId ? $seat->device_id : null,
                 'role' => $seat->role,
                 'name' => $seat->name,
                 'revoked' => ! $seat->isActive(),
