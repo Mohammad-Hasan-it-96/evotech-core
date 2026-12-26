@@ -8950,7 +8950,7 @@
         "/v1/sync/business": {
             "post": {
                 "operationId": "v1.sync.business.establish",
-                "description": "Stands up the caller device's sync business and returns its owner seat token.\nThis is the entry point for the whole feature: it is what a licensed single\ndevice calls to enable multi-device, before any join token or seat exists.\nAuthenticated by the device's licensing identity, not a sync seat (it has none\nyet).\n\nA device that already is the main phone of a shop must prove it (ADR 0011, 5c):\nwith its current sync token as Bearer, or with a `recovery_code` from support.\nIf a code is sent, only the code decides.",
+                "description": "Stands up the caller device's sync business and returns its owner seat token.\nThis is the entry point for the whole feature: it is what a licensed single\ndevice calls to enable multi-device, before any join token or seat exists.\nAuthenticated by the device's licensing identity, not a sync seat (it has none\nyet).\n\nA device that already is the main phone of a shop must prove it (ADR 0011, 5c):\nwith its current sync token as Bearer, or with a `recovery_code` from support.\nIf a code is sent, only the code decides, and the 201 says `recovered: true`.",
                 "summary": "POST /api/v1/sync/business \u2014 owner onboarding (public, licensing identity)",
                 "tags": [
                     "SyncEnrollment"

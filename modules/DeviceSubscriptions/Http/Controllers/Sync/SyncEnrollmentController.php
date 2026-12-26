@@ -46,7 +46,7 @@ final class SyncEnrollmentController extends SyncController
      *
      * A device that already is the main phone of a shop must prove it (ADR 0011, 5c):
      * with its current sync token as Bearer, or with a `recovery_code` from support.
-     * If a code is sent, only the code decides.
+     * If a code is sent, only the code decides, and the 201 says `recovered: true`.
      */
     public function establish(Request $request): JsonResponse
     {
@@ -65,7 +65,9 @@ final class SyncEnrollmentController extends SyncController
             $pushToken = $this->pushTokenFrom($request);
             $name = $request->filled('name') ? (string) $request->string('name') : null;
 
-            $enrolled = $request->filled('recovery_code')
+            $withCode = $request->filled('recovery_code');
+
+            $enrolled = $withCode
                 ? $this->recoveryAttempts->guard(
                     $deviceId,
                     (string) $request->ip(),
@@ -91,6 +93,9 @@ final class SyncEnrollmentController extends SyncController
                 ],
                 'business_uuid' => $enrolled->seat->business->uuid,
                 'device_allowance' => $enrolled->seat->business->device_allowance,
+                // A server without recovery codes ignores the code and opens an empty
+                // shop, also with 201. There this field is missing, so the app can tell.
+                'recovered' => $withCode,
                 'bootstrap' => [
                     'cursor' => $enrolled->bootstrap->cursor,
                     'snapshot_url' => $enrolled->bootstrap->snapshotUrl,

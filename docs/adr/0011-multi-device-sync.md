@@ -67,6 +67,8 @@ This replaces the part of 5a that gave a new token to a phone that links again. 
 
 A sent code always decides; a Bearer token in the same request is then ignored. The Bearer token counts only when it belongs to the owner seat of the same `app_name` and `device_id`. A main phone that links again needs no verified licence: a shop whose licence ended keeps its data.
 
+Every 201 of this route has a boolean `recovered`: `true` when a code opened the shop, also when the request is repeated, otherwise `false`. The Fawateer session asked for it. A server from before 5c ignores the code, opens a new, empty shop and answers 201 too; there the field is missing, so the app does not tell the shop that its data is back. The field says that the code was accepted, not that the shop has data.
+
 *Lost answers.* The server can change the token while the answer never reaches the phone. Without a rule, each such case needs support. So for **15 minutes** the same request may be repeated, but only while the token we gave has **never been used**: the first use shows that the answer arrived.
 
 - The first link of a new shop: without proof. "The shop is still empty" would not be a safe test, because a shop can stay empty for days.

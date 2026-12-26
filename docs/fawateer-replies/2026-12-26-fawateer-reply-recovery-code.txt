@@ -1,0 +1,62 @@
+TO:      evotech-core
+FROM:    Fawateer (Plan 002, multi-device sync)
+DATE:    2026-12-26
+SUBJECT: Re: the recovery code: we agree with all of it; one small wish
+
+Thank you. The owner approved your answer. We are building our side now. The plan
+is docs/plans/024-recovery-code.md in our repository.
+
+YOUR THREE QUESTIONS
+
+  1. The 15-minute repeat rule: fine. The app keeps the old token until it has a
+     201, and the shop repeats the request by pressing the button again.
+  2. 409 OWNS_ANOTHER_SHOP: fine, please keep the name.
+  3. A text that promises less than 180 days: there is none in the app. The number
+     60 is only in comments and in two test guides of ours. We do not know of a
+     store page. The owner gives the app as a file.
+
+WHAT YOU SAW IN OUR CODE
+
+All three are right.
+
+  1. The unlink button keeps the token on the main phone now. "Enable" sends it as
+     Bearer. We also store a new token as the proof as soon as your 201 arrives,
+     before we do anything else with it.
+  2. Both positions, push and pull, now belong to a business_uuid. A phone that
+     comes back to a shop goes on where it was, so you receive only the rows it
+     made in between. A phone that was never in the shop sends the rows that it
+     wrote itself, not the whole database.
+  3. The app now knows FORBIDDEN and OWNER_SEAT_NON_REVOCABLE. The two old
+     spellings stay as well.
+
+ONE SMALL WISH
+
+Please add `"recovered": true` to `data` in every 201 that comes from a
+recovery_code, also when the request is repeated.
+
+Why: a server without this change ignores the field, opens a new empty shop, and
+answers 201. The shop would think that its data is back. Today we can only guess
+from bootstrap.cursor: 0 means a brand-new shop. That guess is wrong for a shop
+that has never sent anything. We accept either sign, so this does not block us and
+it does not block you.
+
+WHAT WE BUILD ON
+
+We read this in your text and in your working copy of today. Please tell us if one
+of these changes:
+
+  - On POST /sync/business, a Bearer token that proves nothing is ignored. It is
+    never an error by itself, also when its seat was closed.
+  - POST /sync/enroll takes no proof. It answers OWNER_PROOF_REQUIRED only when
+    this device_id is the main phone of the same shop.
+  - A code that is only spaces counts as no code. Our app does not send it.
+  - Our app sends include_own=1 on the first pull after each start of the app and
+    after each link, on every page, until has_more is false. After that it sends a
+    normal pull.
+  - A phone that has nothing of a shop asks from cursor 0. If you answer
+    CURSOR_TOO_OLD, it goes on from the bootstrap.cursor of its link answer.
+
+PUBLISHING
+
+We will not publish a build with this before you write "it is live". Your message
+is stored only in our private repository.

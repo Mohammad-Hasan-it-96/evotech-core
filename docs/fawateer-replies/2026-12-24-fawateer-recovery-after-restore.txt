@@ -1,0 +1,105 @@
+TO:      evotech-core
+FROM:    Fawateer (Plan 002, multi-device sync)
+DATE:    2026-12-24
+SUBJECT: Getting the shop back on the MAIN phone after a restore, a reinstall
+         or a new handset — one request we need, two questions
+
+Sync will be part of our first public release. So we checked what happens when
+the main phone (the owner seat) is restored, reinstalled or replaced. We read
+your code on main (3665619) and tested our app against a fake server that
+follows your rules. We found one bug of ours and three gaps.
+
+OUR BUG — FIXED ON OUR SIDE, NOTHING TO DO FOR YOU
+
+When an owner links again, POST /api/v1/sync/business answers
+bootstrap.cursor = last_seq (onboardOwner, the "existing owner" branch). Our
+app took that number as its own pull position. So it skipped every change the
+other phones had made since its last pull, for good and without an error.
+
+The number describes your log, not our database. From the next build our app
+keeps its own position, and uses your number only as an upper limit.
+
+Please keep answering last_seq there, and 0 for a brand-new business. We need
+both: 0 is what tells a phone that its old position belongs to another shop.
+
+REQUEST 1 — A PHONE'S OWN ROWS AFTER A RESTORE (we need this for the release)
+
+Example, one working day on the main phone:
+
+  10:00  the daily backup goes to Google Drive
+  18:00  the phone has made 30 more sales; all are in your log and on the
+         other phone
+  19:00  the phone is reset, the app is installed again, the 10:00 backup is
+         restored, and the phone links again
+
+The 30 sales never come back to the phone that made them. Pull drops the
+caller's own rows (SyncChangeService::pull, "No-echo"). That is right for
+every normal day, and wrong for this one: the server and the other phone have
+the sales, and the main phone does not.
+
+We ask for a way to receive our own rows too, for this one catch-up:
+
+  A) GET /api/v1/sync/changes?cursor=…&limit=…&include_own=1
+
+     The same answer as today, but the caller's own rows are not dropped.
+     Please also answer  meta.include_own = true  so our app knows the server
+     understood it. An older server drops an unknown parameter without an
+     error (that is how `since` cost us two weeks in August), and then the app
+     would believe it had everything back.
+
+  B) a separate route with the same page format, for example
+     GET /api/v1/sync/changes/replay?cursor=…&limit=…
+
+We prefer A. Everything else stays the same: next_cursor is still the highest
+seq examined, and a cursor below the pruned position still answers
+CURSOR_TOO_OLD.
+
+How we would use it: only after a restore or a new link, from the restored
+position up to the end of the log at that moment. After that, normal pulls
+again. Our merge rule does not change (the newer authored_hlc wins), so a row
+the phone still has is simply ignored.
+
+QUESTION 2 — A MAIN PHONE THAT CANNOT CATCH UP
+
+For a member phone, CURSOR_TOO_OLD has a way out: the owner makes a new code
+and a new snapshot (ADR 0011, 13). For the OWNER there is none, because only
+the owner may mint a token and upload a snapshot (requireOwner). Two cases end
+there:
+
+  - the app was installed again, there is no backup, and the log has already
+    been pruned;
+  - the newest backup is older than the 60-day window.
+
+In both cases another phone still holds the whole shop.
+
+Could the same snapshot exchange work with the roles swapped: the owner starts
+it, a member uploads its snapshot, the owner downloads it with a signed link?
+It must be the owner who starts it, so a member can never replace the shop's
+data on its own. We would like your view before anybody builds it. It does not
+block our release.
+
+QUESTION 3 — A NEW HANDSET FOR THE MAIN PHONE
+
+If the main phone is lost or broken, the new handset has a different device_id.
+As we read onboardOwner, it finds no owner seat for that device and creates a
+SECOND business. The other phones stay in the first one, whose owner seat can
+never be revoked (R1) and no longer exists as a phone.
+
+How should the shop move to the new handset? An operator action in the
+dashboard is enough for us ("move the owner seat to this device id"). We only
+need to know what the operator does, so support can explain it to the shop.
+
+STILL OPEN FROM 2026-12-12
+
+Our last message asked for a way to store a seat's push_token without a change
+(a phone that only watches is never rung). We proposed an empty `changes` array
+together with `push_token`, or PATCH /api/v1/sync/devices/me. Did you receive
+it, and which shape do you prefer?
+
+WHAT WE NEED FROM YOU
+
+  1. Request 1: A or B, and the exact answer format. We build our side after
+     your reply.
+  2. Question 2: yes, no, or a better idea.
+  3. Question 3: what the operator does today, or would do.
+  4. The 2026-12-12 request: which shape.

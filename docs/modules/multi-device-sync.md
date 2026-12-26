@@ -72,7 +72,7 @@ actions additionally require the owner seat.
 
 | Method | Path | Auth | Notes |
 |---|---|---|---|
-| POST | `/business` | **licensing identity** | **Owner onboarding** — a licensed single device stands up its sync business and gets its owner seat token. The head of the chain: without it no owner seat, no join token, no member. A new shop requires a verified subscription (`SUBSCRIPTION_REQUIRED` otherwise). A device that already is a main phone needs a **proof**: its current token as Bearer, or a `recovery_code` ([below](#proof-and-recovery-codes-5c)). May propose a seat `name` (an owner-set name is never overwritten by a re-onboard). |
+| POST | `/business` | **licensing identity** | **Owner onboarding** — a licensed single device stands up its sync business and gets its owner seat token. The head of the chain: without it no owner seat, no join token, no member. A new shop requires a verified subscription (`SUBSCRIPTION_REQUIRED` otherwise). A device that already is a main phone needs a **proof**: its current token as Bearer, or a `recovery_code` ([below](#proof-and-recovery-codes-5c)). The 201 has `recovered`: true when a code opened the shop, also on a repeat, otherwise false. May propose a seat `name` (an owner-set name is never overwritten by a re-onboard). |
 | POST | `/enroll` | **public** | A joining device redeems a join token — it has no seat yet, so it proves itself with the single-use token in its body. Returns its `sync_token` (once) + the bootstrap handoff. May propose a seat `name`. Refuses the shop's own main phone (`OWNER_PROOF_REQUIRED`). |
 | GET | `/bootstrap/{joinToken}` | **signed** | The bootstrap snapshot download. Credential-less: the short-lived signature minted for the enrolling device *is* the authorization (ADR 0008 style). Deleted after it is sent. |
 | POST | `/join-tokens` | owner | Mint a single-use, short-TTL join token (rendered as a QR). |
@@ -145,8 +145,9 @@ A `device_id` is not a secret, so it is not enough to get the main seat again. A
   phone's row, so renewals and reminders go on there. The old phone can come back with a
   normal join token.
 
-For support: open the **old** phone's row, not the new one. A new phone often opened an
-empty shop by mistake; the answer then says `shop_is_empty`.
+For support: in the dashboard, App devices → "Recovery code" under the device id. Open the
+**old** phone's row, not the new one. A new phone often opened an empty shop by mistake; the
+answer then says `shop_is_empty`.
 
 ## Enrollment and the bootstrap handoff
 
@@ -380,7 +381,6 @@ published privacy text promises; `daftar_hesabat` promises 60.
 
 ## Follow-ups
 
-- **Dashboard (`evotech-web`)** — the button that creates a recovery code, and the field for the shop's number. Until then both routes can only be called by hand.
 - **`daftar_hesabat`** — its first build has no field for a code, reads `UNAUTHENTICATED` as "removed", and links again without proof. It must be updated before it is published.
 - **Client address behind a proxy** — the limits per address need the real one. Check what the audit log shows, and trust the proxy in `bootstrap/app.php` if it is not the customer's.
 - **S3 snapshot delivery** — the bootstrap download assumes a local disk for delete-after-send; the single-VPS prod uses local storage, so this is only needed if delivery moves to S3.
