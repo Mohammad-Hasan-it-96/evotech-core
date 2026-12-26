@@ -57,7 +57,8 @@ class DeviceSyncOwnerOnboardingTest extends TestCase
         $this->syncGet('/api/v1/sync/changes', $this->jsonString($response, 'data.sync_token'))->assertOk();
     }
 
-    public function test_establishing_is_idempotent_and_rotates_the_owner_token(): void
+    /** The answer to the first link may be lost; {@see DeviceSyncOwnerProofTest} has the limits. */
+    public function test_repeating_the_first_link_makes_no_second_shop_and_rotates_the_token(): void
     {
         $deviceId = $this->deviceId('owner-device');
         $this->licensedDevice($deviceId);
@@ -100,12 +101,14 @@ class DeviceSyncOwnerOnboardingTest extends TestCase
     public function test_establishing_rejects_the_fallback_device_id(): void
     {
         // The fallback guard fires before the subscription check, so no row is needed.
-        $this->postJson('/api/v1/sync/business', [
-            'app_name' => 'Fawateer',
-            'device_id' => DeviceSubscription::FALLBACK_DEVICE_ID,
-        ])
-            ->assertStatus(422)
-            ->assertJsonPath('error.code', 'FALLBACK_DEVICE_REJECTED');
+        // daftar_hesabat sends its fallback hashed, so it looks like a real id.
+        $hashed = hash('sha256', 'accounting_book_fallback_accounting_book_app');
+
+        foreach ([DeviceSubscription::FALLBACK_DEVICE_ID, $hashed] as $shared) {
+            $this->postJson('/api/v1/sync/business', ['app_name' => 'Fawateer', 'device_id' => $shared])
+                ->assertStatus(422)
+                ->assertJsonPath('error.code', 'FALLBACK_DEVICE_REJECTED');
+        }
     }
 
     public function test_the_allowance_comes_from_the_plan_and_admits_a_member(): void

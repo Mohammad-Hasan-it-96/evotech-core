@@ -4682,6 +4682,212 @@
                 }
             }
         },
+        "/v1/device-subscriptions/{deviceSubscription}/recovery-code": {
+            "post": {
+                "operationId": "v1.device-subscriptions.recovery-code.store",
+                "description": "Whoever types this code gets the whole shop. So send it to `send_to` only, never\nto the person who is asking. `profile_phone` is the number in the app's profile,\nwhich the app can change: `phones_differ` is a warning. `shop_is_empty` is the\nother one: a new phone often opened an empty shop by mistake, and the right shop\nis then the one of the old phone.",
+                "summary": "POST /api/v1/device-subscriptions/{deviceSubscription}/recovery-code",
+                "tags": [
+                    "DeviceShop"
+                ],
+                "parameters": [
+                    {
+                        "name": "deviceSubscription",
+                        "in": "path",
+                        "required": true,
+                        "description": "The device subscription UUID",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "object",
+                                            "properties": {
+                                                "code": {
+                                                    "type": "string"
+                                                },
+                                                "expires_at": {
+                                                    "type": "string"
+                                                },
+                                                "send_to": {
+                                                    "type": [
+                                                        "string",
+                                                        "null"
+                                                    ]
+                                                },
+                                                "profile_phone": {
+                                                    "type": [
+                                                        "string",
+                                                        "null"
+                                                    ]
+                                                },
+                                                "phones_differ": {
+                                                    "type": "boolean"
+                                                },
+                                                "shop_is_empty": {
+                                                    "type": "boolean"
+                                                }
+                                            },
+                                            "required": [
+                                                "code",
+                                                "expires_at",
+                                                "send_to",
+                                                "profile_phone",
+                                                "phones_differ",
+                                                "shop_is_empty"
+                                            ]
+                                        },
+                                        "meta": {
+                                            "type": "string"
+                                        },
+                                        "links": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "data",
+                                        "meta",
+                                        "links"
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "No shop, or no number: always 422. Written out for the API document.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "error": {
+                                            "type": "object",
+                                            "properties": {
+                                                "code": {
+                                                    "type": "string"
+                                                },
+                                                "message": {
+                                                    "type": "string"
+                                                },
+                                                "details": {
+                                                    "type": "string"
+                                                },
+                                                "trace_id": {
+                                                    "type": "string"
+                                                }
+                                            },
+                                            "required": [
+                                                "code",
+                                                "message",
+                                                "details",
+                                                "trace_id"
+                                            ]
+                                        }
+                                    },
+                                    "required": [
+                                        "error"
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "$ref": "#/components/responses/ModelNotFoundException"
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/AuthenticationException"
+                    }
+                }
+            }
+        },
+        "/v1/device-subscriptions/{deviceSubscription}/shop-phone": {
+            "patch": {
+                "operationId": "v1.device-subscriptions.shop-phone.update",
+                "description": "Changes only the shop's own number, not the profile. A recovery code that is\nstill open stops working, because it went to the old number.",
+                "summary": "PATCH /api/v1/device-subscriptions/{deviceSubscription}/shop-phone",
+                "tags": [
+                    "DeviceShop"
+                ],
+                "parameters": [
+                    {
+                        "name": "deviceSubscription",
+                        "in": "path",
+                        "required": true,
+                        "description": "The device subscription UUID",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/UpdateShopPhoneRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "object",
+                                            "properties": {
+                                                "shop_phone": {
+                                                    "type": [
+                                                        "string",
+                                                        "null"
+                                                    ]
+                                                }
+                                            },
+                                            "required": [
+                                                "shop_phone"
+                                            ]
+                                        },
+                                        "meta": {
+                                            "type": "string"
+                                        },
+                                        "links": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "data",
+                                        "meta",
+                                        "links"
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "$ref": "#/components/responses/ValidationException"
+                    },
+                    "404": {
+                        "$ref": "#/components/responses/ModelNotFoundException"
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/AuthenticationException"
+                    }
+                }
+            }
+        },
         "/{app}/statements": {
             "post": {
                 "operationId": "device.statements.store",
@@ -8744,7 +8950,7 @@
         "/v1/sync/business": {
             "post": {
                 "operationId": "v1.sync.business.establish",
-                "description": "Stands up (or recovers) the caller device's sync business and returns its\nowner seat token. This is the entry point for the whole feature: it is what\na licensed single device calls to enable multi-device, before any join token\nor seat exists. Authenticated by the device's licensing identity, not a sync\nseat (it has none yet).",
+                "description": "Stands up the caller device's sync business and returns its owner seat token.\nThis is the entry point for the whole feature: it is what a licensed single\ndevice calls to enable multi-device, before any join token or seat exists.\nAuthenticated by the device's licensing identity, not a sync seat (it has none\nyet).\n\nA device that already is the main phone of a shop must prove it (ADR 0011, 5c):\nwith its current sync token as Bearer, or with a `recovery_code` from support.\nIf a code is sent, only the code decides.",
                 "summary": "POST /api/v1/sync/business \u2014 owner onboarding (public, licensing identity)",
                 "tags": [
                     "SyncEnrollment"
@@ -8784,6 +8990,13 @@
                                             "null"
                                         ],
                                         "maxLength": 191
+                                    },
+                                    "recovery_code": {
+                                        "type": [
+                                            "string",
+                                            "null"
+                                        ],
+                                        "maxLength": 255
                                     }
                                 },
                                 "required": [
@@ -9027,7 +9240,7 @@
         "/v1/sync/devices": {
             "get": {
                 "operationId": "v1.sync.devices.index",
-                "description": "`data` is the seat list; the allowance summary sits in `meta` so a client can\nrender \"N of M phones used\" from the SERVER's numbers, not a value cached at\nenrollment. `seats_used` is the active (non-revoked) seat count \u2014 the same\nfigure the allowance check enforces against \u2014 so the two numbers always agree.",
+                "description": "`data` is the seat list; the allowance summary sits in `meta` so a client can\nrender \"N of M phones used\" from the SERVER's numbers, not a value cached at\nenrollment. `seats_used` is the active (non-revoked) seat count \u2014 the same\nfigure the allowance check enforces against \u2014 so the two numbers always agree.\n\n`device_id` is filled only on the caller's own row and null on the others, which\nare identified by `uuid`: a phone needs no other phone's id (ADR 0011, 5c).",
                 "summary": "GET /api/v1/sync/devices \u2014 the business's seats (any authenticated device)",
                 "tags": [
                     "SyncEnrollment"
@@ -9049,7 +9262,10 @@
                                                         "type": "string"
                                                     },
                                                     "device_id": {
-                                                        "type": "string"
+                                                        "type": [
+                                                            "string",
+                                                            "null"
+                                                        ]
                                                     },
                                                     "role": {
                                                         "type": "string"
@@ -10126,6 +10342,10 @@
                             "null"
                         ]
                     },
+                    "has_shop": {
+                        "type": "boolean",
+                        "description": "Linked to a multi-device shop, so the console can offer a recovery code\nfor it (ADR 0011, 5c)."
+                    },
                     "referral_code": {
                         "type": [
                             "string",
@@ -10196,6 +10416,7 @@
                     "status",
                     "requested_plan",
                     "contact_method",
+                    "has_shop",
                     "referral_code",
                     "stars",
                     "comment",
@@ -11797,6 +12018,21 @@
                     }
                 },
                 "title": "UpdateReleaseRequest"
+            },
+            "UpdateShopPhoneRequest": {
+                "type": "object",
+                "description": "The phone number a shop's recovery codes are sent to (ADR 0011, 5c). The maximum is\nthe size of the column.",
+                "properties": {
+                    "phone": {
+                        "type": "string",
+                        "minLength": 6,
+                        "maxLength": 50
+                    }
+                },
+                "required": [
+                    "phone"
+                ],
+                "title": "UpdateShopPhoneRequest"
             },
             "UpdateSubscriptionRequest": {
                 "type": "object",

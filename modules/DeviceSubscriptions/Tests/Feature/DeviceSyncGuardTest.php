@@ -27,7 +27,8 @@ class DeviceSyncGuardTest extends TestCase
     public function test_pull_rejects_an_unknown_token(): void
     {
         $this->syncGet('/api/v1/sync/changes', 'evosync_deadbeef_notarealtokenatall')
-            ->assertUnauthorized();
+            ->assertUnauthorized()
+            ->assertJsonPath('error.code', 'UNAUTHENTICATED');
     }
 
     public function test_a_valid_seat_token_authenticates(): void
@@ -49,9 +50,11 @@ class DeviceSyncGuardTest extends TestCase
 
         $this->enrollment()->revokeSeat($member->seat->refresh());
 
-        // …and is locked out the instant its seat is revoked (no wipe, just auth).
+        // …and is locked out the instant its seat is revoked (no wipe, just auth). It
+        // is told why, because the app shows «تمت إزالة هذا الجهاز» for this code only.
         $this->syncGet('/api/v1/sync/changes', $member->plaintext)
-            ->assertUnauthorized();
+            ->assertUnauthorized()
+            ->assertJsonPath('error.code', 'DEVICE_REVOKED');
     }
 
     public function test_a_seat_cannot_revoke_a_device_in_another_business(): void

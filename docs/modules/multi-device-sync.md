@@ -72,17 +72,31 @@ actions additionally require the owner seat.
 
 | Method | Path | Auth | Notes |
 |---|---|---|---|
-| POST | `/business` | **licensing identity** | **Owner onboarding** — a licensed single device stands up (or recovers) its sync business and gets its owner seat token. The head of the chain: without it no owner seat, no join token, no member. Requires a verified subscription (`SUBSCRIPTION_REQUIRED` otherwise); idempotent (re-call rotates the owner token). May propose a seat `name` (an owner-set name is never overwritten by a re-onboard). |
-| POST | `/enroll` | **public** | A joining device redeems a join token — it has no seat yet, so it proves itself with the single-use token in its body. Returns its `sync_token` (once) + the bootstrap handoff. May propose a seat `name`. |
+| POST | `/business` | **licensing identity** | **Owner onboarding** — a licensed single device stands up its sync business and gets its owner seat token. The head of the chain: without it no owner seat, no join token, no member. A new shop requires a verified subscription (`SUBSCRIPTION_REQUIRED` otherwise). A device that already is a main phone needs a **proof**: its current token as Bearer, or a `recovery_code` ([below](#proof-and-recovery-codes-5c)). May propose a seat `name` (an owner-set name is never overwritten by a re-onboard). |
+| POST | `/enroll` | **public** | A joining device redeems a join token — it has no seat yet, so it proves itself with the single-use token in its body. Returns its `sync_token` (once) + the bootstrap handoff. May propose a seat `name`. Refuses the shop's own main phone (`OWNER_PROOF_REQUIRED`). |
 | GET | `/bootstrap/{joinToken}` | **signed** | The bootstrap snapshot download. Credential-less: the short-lived signature minted for the enrolling device *is* the authorization (ADR 0008 style). Deleted after it is sent. |
 | POST | `/join-tokens` | owner | Mint a single-use, short-TTL join token (rendered as a QR). |
 | POST | `/join-tokens/{joinToken}/bootstrap` | owner | Attach the bootstrap snapshot + cursor `C` + SHA-256 to a token. `{joinToken}` is the **raw `join_token` string** the mint returned (the same value `/enroll` takes), looked up by hash and scoped to the caller's business — never a record uuid, which is never handed out. Multipart fields: file `snapshot`, `cursor` (int ≥0), `snapshot_sha256` (64-hex). Upload this **before** showing the QR so the joiner's snapshot URL exists at redeem time. |
-| GET | `/devices` | seat | The business's seats (any authenticated device). Each seat carries its `name` (nullable). `meta` carries the allowance summary — `device_allowance` and `seats_used` (active, non-revoked count) — so a client renders "N of M phones used" from the **server's** numbers, not a value cached at enrollment. |
+| GET | `/devices` | seat | The business's seats (any authenticated device). Each seat carries its `name` (nullable). `device_id` is filled **only on the caller's own row** and null on the others; use `uuid`. `meta` carries the allowance summary — `device_allowance` and `seats_used` (active, non-revoked count) — so a client renders "N of M phones used" from the **server's** numbers, not a value cached at enrollment. |
 | PATCH | `/devices/me` | seat | The calling phone stores its own `push_token` without sending a change. Any role. Answers 200 `{uuid, push_token_saved}` and rings nobody. Registered **above** `/devices/{seat}`, which would read "me" as a seat id. |
 | PATCH | `/devices/{seat}` | owner | Set a seat's display `name` (the owner seat included). Trimmed, capped at 40 chars, blank → null; not unique. |
 | DELETE | `/devices/{seat}` | owner | Revoke a member seat. |
 | POST | `/changes` | seat | Push a batch of local edits. |
 | GET | `/changes` | seat | Pull changes this device has not yet seen (`?cursor=&limit=&include_own=`). |
+
+A token route answers 401 `DEVICE_REVOKED` when the token belongs to a **removed** seat,
+and 401 `UNAUTHENTICATED` when the token is unknown or was replaced. The first one means
+"this phone was removed"; the second one can have other reasons, so an app must not read it
+as "removed". `RejectRevokedSeat` answers it in front of the guard, and only on the token
+routes: a removed phone must still be able to come back through the public ones.
+
+Two **staff** routes (`auth:sanctum`) belong to the feature too; `{deviceSubscription}` is
+any phone of the shop:
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/api/v1/device-subscriptions/{deviceSubscription}/recovery-code` | Creates a recovery code. 201 `{code, expires_at, send_to, profile_phone, phones_differ, shop_is_empty}`. The code is shown **once**. 422 `SHOP_NOT_LINKED` / `SHOP_PHONE_MISSING`. |
+| PATCH | `/api/v1/device-subscriptions/{deviceSubscription}/shop-phone` | `{phone}` (6–50 characters). Changes the number that codes go to, never the app's profile. An open code stops working. |
 
 Cross-business access to a `{seat}` or `{joinToken}` returns **404, never 403** — a
 valid id from another business must be indistinguishable from a non-existent
@@ -101,10 +115,38 @@ seat — returning its durable sync token once. `device_allowance` comes from th
 **plan the subscription holds** — `device_plans.device_allowance` (a dashboard-set
 column, default 1) via `DevicePlan::allowanceFor()` — falling back to the legacy
 `sync.plan_allowance` override map and then `default_allowance` only when no plan row resolves.
-Re-calling it **rotates** the owner token rather than creating a second business, so
-a reinstall or lost token self-recovers and the non-revocable owner seat (R1) is
-never duplicated. `establishBusiness()` on the service remains a lower-level
-test/construction primitive; `onboardOwner()` is the real HTTP-backed path.
+Re-calling it never creates a second business, but it needs a proof (next section).
+`establishBusiness()` on the service remains a lower-level test/construction primitive;
+`onboardOwner()` is the real HTTP-backed path.
+
+## Proof and recovery codes (5c)
+
+A `device_id` is not a secret, so it is not enough to get the main seat again. ADR 0011,
+5c has the full table of answers and the reasons. What to know before touching this code:
+
+- **Two proofs.** The seat's current token as Bearer (`SyncEnrollmentService`), or a
+  one-time code from support (`SyncRecoveryService`). If a code is sent, only the code
+  decides.
+- **When a phone needs a code:** after a reinstall (the token is gone with the old
+  install), or when a new handset takes over the shop.
+- **Lost answers.** The same request may be repeated for 15 minutes, but only while the
+  token we gave was never used. `SeatTokenIssuer` is the only place that puts a new token
+  on a seat, together with the three marks these rules read. Do not set `token_hash`
+  anywhere else.
+- **Refused means unchanged.** Every refusal leaves all rows as they were.
+- **The code goes to `device_businesses.owner_phone`**, the shop's own copy of the number.
+  It is not fillable: only the shop's creation and the staff route write it. The app can
+  change the number in the profile, never this one.
+- **Only the newest code of a shop counts.** It lives 24 hours, is stored as an HMAC with
+  the app key, and never appears in a log. Changing the app key makes open codes useless.
+- **Wrong codes are counted outside the database transaction** (`RecoveryAttemptLimiter`).
+  The cache may live in the same database, and a rollback would undo the count.
+- **After a move** the old phone is a removed member, and the licence has moved to the new
+  phone's row, so renewals and reminders go on there. The old phone can come back with a
+  normal join token.
+
+For support: open the **old** phone's row, not the new one. A new phone often opened an
+empty shop by mistake; the answer then says `shop_is_empty`.
 
 ## Enrollment and the bootstrap handoff
 
@@ -118,6 +160,10 @@ Enrollment enforces, in order:
   (`FALLBACK_DEVICE_REJECTED`, 422) — it cannot be a per-device identity.
 - **A usable token.** Unknown/expired/already-used → `INVALID_JOIN_TOKEN` (422). A
   join token is a **single-use binding**, not a credential.
+  It is checked a second time under the lock on the shop, because another phone may
+  have used it, or a recovery code may have cancelled it, a moment ago.
+- **Not the shop's own main phone** → `OWNER_PROOF_REQUIRED` (403). It would turn the
+  owner seat into a member seat. The join token is not used up.
 - **The seat allowance** (Decision 3), counted at the **business** level, with
   revoked seats freeing their slot → `ALLOWANCE_EXCEEDED` (409). The allowance is
   the total device count including the owner, so the shipped tiers are **1 / 3 / 5**.
@@ -171,10 +217,11 @@ an empty shop with cursor 0 and no snapshot.
 ## Revocation (Decision 5)
 
 Revoking a member seat (owner-only) takes effect the instant it is set: the
-credential stops authenticating (401). Two invariants:
+credential stops authenticating (401 `DEVICE_REVOKED`). Two invariants:
 
 - **The owner seat is never revocable** (R1) — it is the business anchor;
-  `OWNER_SEAT_NON_REVOCABLE` (422).
+  `OWNER_SEAT_NON_REVOCABLE` (422). A shop in use always has exactly one active owner
+  seat: a recovery code can move it, nothing can remove it.
 - **Revocation is not a remote wipe** (R2) — it stops the credential and frees the
   allowance slot; it never repossesses the device's local data.
 
@@ -253,11 +300,12 @@ doorbell token.
 
 | Table | Purpose |
 |---|---|
-| `device_businesses` | The owner aggregate: `uuid`, `app_name`, `is_verified`, `expires_at`/`trial_expires_at`, `plan_id`, `device_allowance`, `last_seq`. Non-tenant; the scoping key. |
+| `device_businesses` | The owner aggregate: `uuid`, `app_name`, `owner_phone` (where recovery codes go), `is_verified`, `expires_at`/`trial_expires_at`, `plan_id`, `device_allowance`, `last_seq`. Non-tenant; the scoping key. |
 | `device_subscriptions.business_id` | Nullable FK linking a legacy device row to its business. |
-| `device_seats` | Per-device seat + sync credential: `node_id`, `role` (`owner`/`member`), `name` (nullable, owner-editable display label), `prefix`+`token_hash`, `push_token`, `revoked_at`. `unique(device_business_id, device_id)`. |
+| `device_seats` | Per-device seat + sync credential: `node_id`, `role` (`owner`/`member`), `name` (nullable, owner-editable display label), `prefix`+`token_hash`, `previous_token_hash`/`token_changed_at`/`token_first_used_at` (the lost-answer rules), `push_token`, `revoked_at`. `unique(device_business_id, device_id)`. |
 | `device_changes` | Append-only oplog: `seq`, `row_uuid`, `table_name`, `op`, `origin_device`, `authored_hlc`, `idempotency_key`, `payload`. `unique(device_business_id, seq)` and `unique(device_business_id, idempotency_key)`. `created_at` only — no `updated_at`. |
 | `device_join_tokens` | Single-use enrollment + bootstrap handoff: `token_hash`, `bootstrap_cursor`, `snapshot_path`, `snapshot_sha256`, `expires_at`, `consumed_at`. |
+| `device_recovery_codes` | One-time codes for the main phone: `code_hash` (HMAC, unique), `expires_at`, `used_at`, `used_by_device_id`, `created_by` (the staff user's uuid). |
 
 ## Configuration
 
@@ -271,6 +319,7 @@ doorbell token.
 | `snapshot_max_kb` | 51200 | Upload cap for a bootstrap snapshot. |
 | `pull_limit` / `pull_max_limit` | 200 / 500 | Default and hard-capped pull page size. |
 | `default_allowance` | 1 | Seat allowance when no plan row resolves (last fallback). |
+| `retention_days` | 60 | How long the change log is kept, for apps without their own number (see Retention). |
 | `plan_allowance` | `[]` | Legacy `plan_id` → allowance override; consulted only when a plan row is unresolvable. The tier now lives on the plan (`device_plans.device_allowance`). |
 
 The `device-sync` disk (`config/filesystems.php`) is private/local by default; point
@@ -281,21 +330,32 @@ response instead of delete-after-send.
 
 | Class | Notes |
 |---|---|
-| `Domain\Models\DeviceBusiness` | `isActive()`, `activeSeatCount()`, `hasSeatAvailable()`, `seats()`/`changes()`/`subscriptions()`. |
-| `Domain\Models\DeviceSeat` | `AuthenticatableContract` (backs the guard), `isActive()`/`isOwner()`, static `nodeIdFor()`. |
+| `Domain\Models\DeviceBusiness` | `isActive()`, `activeSeatCount()`, `hasSeatAvailable()`, `takePlan()` (the allowance only grows), `seats()`/`changes()`/`subscriptions()`. |
+| `Domain\Models\DeviceSeat` | `AuthenticatableContract` (backs the guard), `isActive()`/`isOwner()`, `answerMayBeLost()`, scope `mainPhone()`, static `nodeIdFor()`. |
 | `Domain\Models\DeviceChange` | append-only (`UPDATED_AT = null`); static `idempotencyKey()`. |
 | `Domain\Models\DeviceJoinToken` | `isUsable()` (not consumed, not expired). |
+| `Domain\Models\DeviceRecoveryCode` | `isOpen()` (not used, not expired), `wasJustUsedBy()`. |
 | `Domain\Contracts\SyncContext` / `Infrastructure\Auth\RequestSyncContext` | the request-scoped seat identity. |
-| `Application\Services\SyncEnrollmentService` | authenticate (guard resolver), establish business, mint/attach/enroll/revoke/list. |
+| `Application\Services\SyncEnrollmentService` | authenticate (guard resolver), establish business, new token with the current one, mint/attach/enroll/revoke/list. |
+| `Application\Services\SyncRecoveryService` | create a code, change the shop's number, use a code (reinstall or move). |
 | `Application\Services\SyncChangeService` | push/pull/`latestForRow`. |
 | `Application\Services\SyncDoorbell` | the sibling data-push. |
 | `Application\Support\SyncTokenGenerator` | seat + join token minting (`evosync_`/`evojoin_`, SHA-256). |
+| `Application\Support\SeatTokenIssuer` | puts a token on a seat, with its marks. |
+| `Application\Support\RecoveryCodeGenerator` | makes, reads and hashes recovery codes. |
+| `Application\Support\LatinDigits` | Arabic digits → Latin, for typed codes and phone numbers. |
+| `Application\Support\RecoveryAttemptLimiter` | 5 wrong codes per phone and address, 30 per address, in 15 minutes. |
+| `Http\Middleware\RejectRevokedSeat` | 401 `DEVICE_REVOKED` in front of the guard. |
 
 ## Tests
 
-- `DeviceSyncGuardTest` — missing/invalid/revoked token → 401; cross-business seat access → 404; a business scopes only its own seats.
-- `DeviceSyncOwnerOnboardingTest` — a verified device establishes its business + owner seat and links the licensing row; idempotent token rotation; `SUBSCRIPTION_REQUIRED` for unverified/unknown devices; fallback-id rejection; plan-derived allowance admitting a member.
+- `DeviceSyncGuardTest` — missing/invalid/revoked token → 401, each with its code; cross-business seat access → 404; a business scopes only its own seats.
+- `DeviceSyncOwnerOnboardingTest` — a verified device establishes its business + owner seat and links the licensing row; a repeated first link makes no second shop; `SUBSCRIPTION_REQUIRED` for unverified/unknown devices; fallback-id rejection; plan-derived allowance admitting a member.
 - `DeviceSyncEnrollmentTest` — owner-only mint; enroll returns seat + bootstrap cursor; allowance/fallback/single-use/owner-non-revocable rules; revoked seat → `check_device` NOT verified; **a joined member is covered by the owner's subscription (link/create, no own trial), a lapsed own-trial no longer locks it out, and an owner renewal reaches the business** (Decision 2); the 3-device distinguishing bootstrap case.
+- `DeviceSyncOwnerProofTest` — the `device_id` alone opens nothing (P1, P2); a new token with the current one; every lost-answer case and its end; `DEVICE_REVOKED` on every token route; `device_id` only on the own row.
+- `DeviceSyncRecoveryCodeTest` — a reinstall and a move to a new handset; the licence follows; stray and foreign shops (P3, P4); wrong, used, old and cancelled codes change nothing; two phones at the same moment; the limits.
+- `DeviceShopStaffTest` — the staff routes: who may use them, which shop is meant, where a code goes, and that the code is stored nowhere.
+- `DeviceSyncRetentionTest` — the window of each app; pruning; `CURSOR_TOO_OLD`.
 - `DeviceSyncOwnDeviceTest` — `PATCH /devices/me`: works for both roles, changes only the calling seat, a refused call keeps the old token, and a phone that never pushed can be rung afterwards.
 - `DeviceSyncPushPullTest` — monotonic gap-free seqs; per-row idempotency; no-echo and `include_own`; the examined-not-returned watermark; per-business isolation; LWW by HLC under out-of-order arrival; the data-only doorbell to siblings only.
 
@@ -303,8 +363,7 @@ response instead of delete-after-send.
 
 The oplog is append-only and would grow unbounded, so it is pruned to a window.
 Each business carries a `pruned_through_seq` watermark; a daily command
-`device-subscriptions:prune-sync-changes` (config `sync.retention_days`, default
-60; `--days=` to override; 0 disables) deletes that business's changes **at or
+`device-subscriptions:prune-sync-changes` deletes that business's changes **at or
 below the highest too-old `seq`** — pruning by seq, not timestamp, so the retained
 set stays a **contiguous** range above the watermark. `pull` throws
 `cursor_too_old` (409) when `cursor < pruned_through_seq`: a device offline longer
@@ -312,6 +371,16 @@ than the window has missed changes the log no longer holds, so it re-bootstraps 
 a snapshot (§13) rather than concluding "nothing changed". The watermark only ever
 advances, so a device once told to re-bootstrap is never told it is fine again.
 
+**The window is set per app**, because each app promises its users its own number:
+**180 days for Fawateer** (`apps.Fawateer.sync_retention_days`, env
+`DEVICE_SYNC_RETENTION_DAYS_FAWATEER`) and **60 for every other app**
+(`sync.retention_days`, env `DEVICE_SYNC_RETENTION_DAYS`). 0 keeps everything. `--days=`
+uses one number for all apps in that run. Do not raise a number above what the app's
+published privacy text promises; `daftar_hesabat` promises 60.
+
 ## Follow-ups
 
+- **Dashboard (`evotech-web`)** — the button that creates a recovery code, and the field for the shop's number. Until then both routes can only be called by hand.
+- **`daftar_hesabat`** — its first build has no field for a code, reads `UNAUTHENTICATED` as "removed", and links again without proof. It must be updated before it is published.
+- **Client address behind a proxy** — the limits per address need the real one. Check what the audit log shows, and trust the proxy in `bootstrap/app.php` if it is not the customer's.
 - **S3 snapshot delivery** — the bootstrap download assumes a local disk for delete-after-send; the single-VPS prod uses local storage, so this is only needed if delivery moves to S3.

@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\URL;
 use Modules\DeviceSubscriptions\Application\DTO\BootstrapHandoff;
 use Modules\DeviceSubscriptions\Application\DTO\EnrolledSeat;
 use Modules\DeviceSubscriptions\Application\DTO\MintedJoinToken;
+use Modules\DeviceSubscriptions\Application\Support\SeatTokenIssuer;
 use Modules\DeviceSubscriptions\Application\Support\SyncTokenGenerator;
 use Modules\DeviceSubscriptions\Domain\Exceptions\SyncException;
 use Modules\DeviceSubscriptions\Domain\Models\DeviceBusiness;
@@ -27,10 +28,15 @@ use Modules\DeviceSubscriptions\Domain\Models\DeviceSubscription;
  * Every seat is scoped to exactly one business — cross-business isolation is the
  * feature's paramount security property, so identity is always derived from the
  * server-side seat/business, never from a request body.
+ *
+ * Creating a recovery code and using one live in {@see SyncRecoveryService}.
  */
 final class SyncEnrollmentService
 {
-    public function __construct(private readonly SyncTokenGenerator $tokens) {}
+    public function __construct(
+        private readonly SyncTokenGenerator $tokens,
+        private readonly SeatTokenIssuer $seatTokens,
+    ) {}
 
     /**
      * Resolve the live seat a sync token authenticates as, or null (the
@@ -47,9 +53,28 @@ final class SyncEnrollmentService
             return null;
         }
 
-        $seat->forceFill(['last_used_at' => Carbon::now()])->save();
+        $now = Carbon::now();
+
+        $seat->forceFill([
+            'last_used_at' => $now,
+            // From here on we know that the phone has this token (ADR 0011, 5c).
+            'token_first_used_at' => $seat->token_first_used_at ?? $now,
+        ])->save();
 
         return $seat;
+    }
+
+    /**
+     * True when this token belongs to a removed seat. {@see authenticate()} answers
+     * null for such a token and for an unknown one, but the app must be able to tell
+     * the two apart (ADR 0011, 5c).
+     */
+    public function isRevokedToken(string $token): bool
+    {
+        return DeviceSeat::query()
+            ->where('token_hash', $this->tokens->hash($token))
+            ->whereNotNull('revoked_at')
+            ->exists();
     }
 
     /**
@@ -85,22 +110,7 @@ final class SyncEnrollmentService
                 'last_seq' => 0,
             ]);
 
-            $generated = $this->tokens->generateSeatToken();
-
-            $seat = DeviceSeat::query()->create([
-                'device_business_id' => $business->id,
-                'app_name' => $appName,
-                'device_id' => $deviceId,
-                'node_id' => DeviceSeat::nodeIdFor($deviceId),
-                'role' => DeviceSeat::ROLE_OWNER,
-                'name' => DeviceSeat::normalizeName($name),
-                'prefix' => $generated->prefix,
-                'token_hash' => $generated->hash,
-                'push_token' => $pushToken,
-                'last_used_at' => Carbon::now(),
-            ]);
-
-            return new EnrolledSeat($seat, $generated->plaintext, new BootstrapHandoff(0));
+            return $this->createMainSeat($business, $deviceId, $pushToken, $name);
         });
     }
 
@@ -116,60 +126,46 @@ final class SyncEnrollmentService
      * verification), and `device_subscriptions.business_id` is linked so
      * `check_device` reads the business thereafter (Decision 1/30).
      *
-     * Idempotent: a device that already owns a business gets its owner token
-     * ROTATED (invalidating the old one) rather than a second business — so a
-     * reinstall or a lost token recovers without operator help, and the owner seat
-     * (never revocable, R1) is never duplicated.
+     * A device that is already the main phone of a shop gets no second shop, and it
+     * gets a new token only with a PROOF (5c): `$proofToken`, its current sync token.
+     * The device id alone proves nothing, because it is not a secret. A phone that
+     * lost its token needs a recovery code ({@see SyncRecoveryService::recover()}).
      */
-    public function onboardOwner(string $appName, string $deviceId, ?string $pushToken = null, ?string $name = null): EnrolledSeat
-    {
-        if ($deviceId === DeviceSubscription::FALLBACK_DEVICE_ID) {
+    public function onboardOwner(
+        string $appName,
+        string $deviceId,
+        ?string $pushToken = null,
+        ?string $name = null,
+        ?string $proofToken = null,
+    ): EnrolledSeat {
+        if (DeviceSubscription::isFallbackId($deviceId)) {
             throw SyncException::fallbackDeviceRejected();
         }
 
-        return DB::transaction(function () use ($appName, $deviceId, $pushToken, $name): EnrolledSeat {
+        return DB::transaction(function () use ($appName, $deviceId, $pushToken, $name, $proofToken): EnrolledSeat {
+            // Locked first: two first links of one phone at the same moment must not
+            // make two shops.
             /** @var DeviceSubscription|null $device */
             $device = DeviceSubscription::query()
                 ->forDevice($deviceId, $appName)
                 ->lockForUpdate()
                 ->first();
 
+            $mainSeats = DeviceSeat::query()->mainPhone($deviceId, $appName)->lockForUpdate()->get();
+
+            // Before the licence check: a shop whose licence is gone keeps its data.
+            if ($mainSeats->isNotEmpty()) {
+                return $this->linkMainPhoneAgain($mainSeats, $proofToken, $pushToken, $name);
+            }
+
             if ($device === null || ! $device->is_verified) {
                 throw SyncException::subscriptionRequired();
             }
 
-            // Idempotent recovery: rotate the existing owner seat's credential.
-            $existingOwner = DeviceSeat::query()
-                ->where('app_name', $appName)
-                ->where('device_id', $deviceId)
-                ->where('role', DeviceSeat::ROLE_OWNER)
-                ->first();
-
-            if ($existingOwner !== null) {
-                $generated = $this->tokens->generateSeatToken();
-                $existingOwner->forceFill([
-                    'prefix' => $generated->prefix,
-                    'token_hash' => $generated->hash,
-                    'push_token' => $pushToken ?? $existingOwner->push_token,
-                    // A re-onboard (reinstall / lost token) may re-propose a name,
-                    // but an owner-chosen name always wins — only fill a blank one.
-                    'name' => $existingOwner->name ?? DeviceSeat::normalizeName($name),
-                    'last_used_at' => Carbon::now(),
-                    'revoked_at' => null,
-                ])->save();
-
-                $business = $existingOwner->business()->firstOrFail();
-
-                return new EnrolledSeat(
-                    $existingOwner,
-                    $generated->plaintext,
-                    new BootstrapHandoff((int) $business->last_seq),
-                );
-            }
-
             // First time: stand up the business from the device's own subscription.
-            $business = DeviceBusiness::query()->create([
+            $business = (new DeviceBusiness)->forceFill([
                 'app_name' => $appName,
+                'owner_phone' => filled($device->phone) ? $device->phone : null,
                 'is_verified' => $device->is_verified,
                 'expires_at' => $device->expires_at,
                 'trial_expires_at' => $device->trial_expires_at,
@@ -177,25 +173,90 @@ final class SyncEnrollmentService
                 'device_allowance' => $this->allowanceFor($appName, $device->plan_id),
                 'last_seq' => 0,
             ]);
+            $business->save();
 
             $device->forceFill(['business_id' => $business->id])->save();
 
-            $generated = $this->tokens->generateSeatToken();
-            $seat = DeviceSeat::query()->create([
-                'device_business_id' => $business->id,
-                'app_name' => $appName,
-                'device_id' => $deviceId,
-                'node_id' => DeviceSeat::nodeIdFor($deviceId),
-                'role' => DeviceSeat::ROLE_OWNER,
-                'name' => DeviceSeat::normalizeName($name),
-                'prefix' => $generated->prefix,
-                'token_hash' => $generated->hash,
-                'push_token' => $pushToken,
-                'last_used_at' => Carbon::now(),
-            ]);
+            return $this->createMainSeat($business, $deviceId, $pushToken, $name);
+        }, attempts: 3);
+    }
 
-            return new EnrolledSeat($seat, $generated->plaintext, new BootstrapHandoff(0));
-        });
+    /** The first seat of a new shop. Its change log is empty, so the cursor is 0. */
+    private function createMainSeat(DeviceBusiness $business, string $deviceId, ?string $pushToken, ?string $name): EnrolledSeat
+    {
+        $seat = new DeviceSeat([
+            'device_business_id' => $business->id,
+            'app_name' => $business->app_name,
+            'device_id' => $deviceId,
+            'node_id' => DeviceSeat::nodeIdFor($deviceId),
+            'role' => DeviceSeat::ROLE_OWNER,
+            'name' => DeviceSeat::normalizeName($name),
+            'push_token' => $pushToken,
+        ]);
+        $plaintext = $this->seatTokens->put($seat);
+        $seat->save();
+
+        return new EnrolledSeat($seat, $plaintext, new BootstrapHandoff(0));
+    }
+
+    /**
+     * A new token for a phone that is already the main phone of its shop (5c).
+     *
+     * One phone has one main seat. Test phones from before 5c can have two, and then
+     * the token says which shop is meant.
+     *
+     * @param  Collection<int, DeviceSeat>  $mainSeats
+     */
+    private function linkMainPhoneAgain(Collection $mainSeats, ?string $proofToken, ?string $pushToken, ?string $name): EnrolledSeat
+    {
+        foreach ($mainSeats as $seat) {
+            $plaintext = $this->newTokenWithProof($seat, $proofToken);
+
+            if ($plaintext === null) {
+                continue;
+            }
+
+            $seat->forceFill([
+                'push_token' => $pushToken ?? $seat->push_token,
+                // A phone may propose its model name again, but a name that the owner
+                // chose always wins — only fill a blank one.
+                'name' => $seat->name ?? DeviceSeat::normalizeName($name),
+            ])->save();
+
+            $business = $seat->business()->firstOrFail();
+
+            return new EnrolledSeat($seat, $plaintext, new BootstrapHandoff($business->last_seq));
+        }
+
+        throw SyncException::ownerProofRequired();
+    }
+
+    /**
+     * Fill a new token on the main seat, or return null when the caller did not prove
+     * that it is this phone (5c).
+     *
+     * The proof is the current token. While our last answer may be lost, the request
+     * may be repeated: with the token from before the change, or without any token when
+     * the lost answer was the first link itself, because then the phone never had one.
+     */
+    private function newTokenWithProof(DeviceSeat $seat, ?string $proofToken): ?string
+    {
+        $proof = $proofToken !== null ? $this->tokens->hash($proofToken) : null;
+
+        if ($proof !== null && hash_equals($seat->token_hash, $proof)) {
+            return $this->seatTokens->renew($seat);
+        }
+
+        if (! $seat->answerMayBeLost()) {
+            return null;
+        }
+
+        $isFirstLink = $seat->token_changed_at === null;
+        $hasTokenFromBefore = $proof !== null
+            && $seat->previous_token_hash !== null
+            && hash_equals($seat->previous_token_hash, $proof);
+
+        return $isFirstLink || $hasTokenFromBefore ? $this->seatTokens->put($seat) : null;
     }
 
     /**
@@ -306,7 +367,20 @@ final class SyncEnrollmentService
                 ->lockForUpdate()
                 ->firstOrFail();
 
+            // Look again now that we have the lock: another phone may have used this
+            // token a moment ago, or a recovery code may have cancelled it (5c).
+            if (! $token->refresh()->isUsable()) {
+                throw SyncException::invalidJoinToken();
+            }
+
             $existing = $business->seats()->where('device_id', $deviceId)->first();
+
+            // The main phone cannot join as a member: its seat would lose the owner
+            // role, and the shop would have no main phone left (5c). Refused before the
+            // join token is used up, so the right phone can still use it.
+            if ($existing !== null && $existing->isOwner() && $existing->isActive()) {
+                throw SyncException::ownerProofRequired();
+            }
 
             // A brand-new device (or a previously revoked one being re-admitted)
             // must fit under the allowance; a device already holding a live seat
@@ -315,9 +389,8 @@ final class SyncEnrollmentService
                 throw SyncException::allowanceExceeded();
             }
 
-            $generated = $this->tokens->generateSeatToken();
-
             $seat = $existing ?? new DeviceSeat;
+            $plaintext = $this->seatTokens->replace($seat);
             // A re-enroll keeps any owner-set name; a fresh seat takes the joiner's
             // proposal (its phone model, typically).
             $resolvedName = $existing !== null
@@ -330,10 +403,7 @@ final class SyncEnrollmentService
                 'node_id' => DeviceSeat::nodeIdFor($deviceId),
                 'role' => DeviceSeat::ROLE_MEMBER,
                 'name' => $resolvedName,
-                'prefix' => $generated->prefix,
-                'token_hash' => $generated->hash,
                 'push_token' => $pushToken,
-                'last_used_at' => Carbon::now(),
                 'revoked_at' => null,
             ])->save();
 
@@ -345,7 +415,7 @@ final class SyncEnrollmentService
             // reads the business's licence and the joiner never has to buy its own.
             $this->linkDeviceToBusiness($business, $deviceId);
 
-            return new EnrolledSeat($seat, $generated->plaintext, $this->handoffFor($token));
+            return new EnrolledSeat($seat, $plaintext, $this->handoffFor($token));
         });
     }
 

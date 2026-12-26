@@ -74,20 +74,7 @@ final class DeviceAppCatalog
      */
     public function firebase(string $appName): ?array
     {
-        $apps = config('device-subscriptions.apps', []);
-
-        if (! is_array($apps)) {
-            return null;
-        }
-
-        $firebase = null;
-
-        foreach ($apps as $name => $settings) {
-            if (is_string($name) && strcasecmp($name, $appName) === 0 && is_array($settings)) {
-                $firebase = $settings['firebase'] ?? null;
-                break;
-            }
-        }
+        $firebase = $this->configured($appName)['firebase'] ?? null;
 
         if (! is_array($firebase)) {
             return null;
@@ -105,6 +92,21 @@ final class DeviceAppCatalog
         }
 
         return ['project_id' => $projectId, 'credentials' => $credentials];
+    }
+
+    /**
+     * Days this app's sync change log is kept (ADR 0011, Decision 14); 0 keeps it all.
+     *
+     * Config only, not a dashboard setting: the number must not be longer than what
+     * the app's published privacy text promises. An app without its own number gets
+     * the shared one.
+     */
+    public function syncRetentionDays(string $appName): int
+    {
+        $days = $this->configured($appName)['sync_retention_days']
+            ?? config('device-subscriptions.sync.retention_days');
+
+        return is_numeric($days) ? max(0, (int) $days) : 0;
     }
 
     /**
@@ -126,6 +128,25 @@ final class DeviceAppCatalog
         }
 
         return null;
+    }
+
+    /**
+     * An app's settings from the config file alone, for what must not be editable from
+     * a browser session.
+     *
+     * @return array<array-key, mixed>
+     */
+    private function configured(string $appName): array
+    {
+        $apps = config('device-subscriptions.apps', []);
+
+        foreach (is_array($apps) ? $apps : [] as $name => $settings) {
+            if (is_string($name) && strcasecmp($name, $appName) === 0 && is_array($settings)) {
+                return $settings;
+            }
+        }
+
+        return [];
     }
 
     /**

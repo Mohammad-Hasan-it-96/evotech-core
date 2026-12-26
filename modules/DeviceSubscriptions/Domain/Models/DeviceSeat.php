@@ -28,6 +28,9 @@ use Modules\Core\Domain\Concerns\HasUuid;
  * @property string|null $name
  * @property string $prefix
  * @property string $token_hash
+ * @property string|null $previous_token_hash
+ * @property Carbon|null $token_changed_at
+ * @property Carbon|null $token_first_used_at
  * @property string|null $push_token
  * @property Carbon|null $last_used_at
  * @property Carbon|null $revoked_at
@@ -46,6 +49,9 @@ class DeviceSeat extends Model implements AuthenticatableContract
 
     /** The owner-assigned display name is capped at this many (multibyte) characters. */
     public const NAME_MAX_LENGTH = 40;
+
+    /** How long a phone may repeat a request whose answer got lost (ADR 0011, 5c). */
+    public const REPEAT_MINUTES = 15;
 
     /**
      * @var list<string>
@@ -67,7 +73,7 @@ class DeviceSeat extends Model implements AuthenticatableContract
     /**
      * @var list<string>
      */
-    protected $hidden = ['token_hash', 'push_token'];
+    protected $hidden = ['token_hash', 'previous_token_hash', 'push_token'];
 
     /**
      * @return array<string, string>
@@ -75,6 +81,8 @@ class DeviceSeat extends Model implements AuthenticatableContract
     protected function casts(): array
     {
         return [
+            'token_changed_at' => 'datetime',
+            'token_first_used_at' => 'datetime',
             'last_used_at' => 'datetime',
             'revoked_at' => 'datetime',
         ];
@@ -89,6 +97,20 @@ class DeviceSeat extends Model implements AuthenticatableContract
     public function isOwner(): bool
     {
         return $this->role === self::ROLE_OWNER;
+    }
+
+    /**
+     * Our last answer may never have reached the phone: the token in it was never
+     * used, and the first request of this exchange is only minutes old. While this is
+     * true, the phone may send the same request again (ADR 0011, 5c).
+     */
+    public function answerMayBeLost(): bool
+    {
+        $since = $this->token_changed_at ?? $this->created_at;
+
+        return $this->token_first_used_at === null
+            && $since !== null
+            && $since->isAfter(Carbon::now()->subMinutes(self::REPEAT_MINUTES));
     }
 
     /**
@@ -138,5 +160,21 @@ class DeviceSeat extends Model implements AuthenticatableContract
     public function scopeActive(Builder $query): Builder
     {
         return $query->whereNull('revoked_at');
+    }
+
+    /**
+     * The live main seat of one phone. A phone has at most one; test phones from
+     * before ADR 0011 5c can still have two.
+     *
+     * @param  Builder<DeviceSeat>  $query
+     * @return Builder<DeviceSeat>
+     */
+    public function scopeMainPhone(Builder $query, string $deviceId, string $appName): Builder
+    {
+        return $query
+            ->where('device_id', $deviceId)
+            ->where('app_name', $appName)
+            ->where('role', self::ROLE_OWNER)
+            ->whereNull('revoked_at');
     }
 }
