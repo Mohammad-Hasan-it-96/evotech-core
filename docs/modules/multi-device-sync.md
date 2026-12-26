@@ -78,10 +78,11 @@ actions additionally require the owner seat.
 | POST | `/join-tokens` | owner | Mint a single-use, short-TTL join token (rendered as a QR). |
 | POST | `/join-tokens/{joinToken}/bootstrap` | owner | Attach the bootstrap snapshot + cursor `C` + SHA-256 to a token. `{joinToken}` is the **raw `join_token` string** the mint returned (the same value `/enroll` takes), looked up by hash and scoped to the caller's business — never a record uuid, which is never handed out. Multipart fields: file `snapshot`, `cursor` (int ≥0), `snapshot_sha256` (64-hex). Upload this **before** showing the QR so the joiner's snapshot URL exists at redeem time. |
 | GET | `/devices` | seat | The business's seats (any authenticated device). Each seat carries its `name` (nullable). `meta` carries the allowance summary — `device_allowance` and `seats_used` (active, non-revoked count) — so a client renders "N of M phones used" from the **server's** numbers, not a value cached at enrollment. |
+| PATCH | `/devices/me` | seat | The calling phone stores its own `push_token` without sending a change. Any role. Answers 200 `{uuid, push_token_saved}` and rings nobody. Registered **above** `/devices/{seat}`, which would read "me" as a seat id. |
 | PATCH | `/devices/{seat}` | owner | Set a seat's display `name` (the owner seat included). Trimmed, capped at 40 chars, blank → null; not unique. |
 | DELETE | `/devices/{seat}` | owner | Revoke a member seat. |
 | POST | `/changes` | seat | Push a batch of local edits. |
-| GET | `/changes` | seat | Pull changes this device has not yet seen (`?cursor=&limit=`). |
+| GET | `/changes` | seat | Pull changes this device has not yet seen (`?cursor=&limit=&include_own=`). |
 
 Cross-business access to a `{seat}` or `{joinToken}` returns **404, never 403** — a
 valid id from another business must be indistinguishable from a non-existent
@@ -211,6 +212,14 @@ drops the caller's own echoed rows (**no-echo**). A page made entirely of the
 device's own changes therefore still advances the cursor instead of being re-served
 forever.
 
+**`include_own=1` switches no-echo off for one catch-up** (ADR 0011, 9a). After a
+restore, a phone has lost the rows it made since its backup. The log still has
+them, but a normal pull drops them without an error. With `include_own=1` the page
+also holds the caller's own rows; paging and `CURSOR_TOO_OLD` do not change. The
+app must send it on every page of the catch-up. `meta.include_own` is in **every**
+answer (true or false), so an app can see that an older server ignored it. Any
+value other than 1 or 0 is refused with 422.
+
 **Last-writer-wins** is resolved by `authored_hlc`, never by seq or arrival order.
 The server stores an append-only oplog and never rewrites; devices resolve LWW
 locally, and `latestForRow` exposes the winning version (highest HLC) — so a stale
@@ -228,9 +237,11 @@ The pusher is never rung back.
 
 This added a `sendData()` method to `DevicePushNotifier` alongside the existing
 tray-notification `send()`; the `push_token` is stored per seat and refreshed on
-onboarding (`/sync/business`), enroll and push.
+onboarding (`/sync/business`), enroll and push. A phone that only reads never
+pushes, so it stores its token with `PATCH /sync/devices/me` (`push_token` only,
+no alias there).
 
-**`fcm_token` is accepted as an alias of `push_token`** on those three endpoints
+**`fcm_token` is accepted as an alias of `push_token`** on the first three endpoints
 (`push_token` wins if both are sent). The shipped Fawateer build sent `fcm_token`
 — the licensing field name — which was silently ignored, so its seats stored no
 token and the doorbell skipped them (2026-12-10, see `docs/fawateer-replies/`).
@@ -285,7 +296,8 @@ response instead of delete-after-send.
 - `DeviceSyncGuardTest` — missing/invalid/revoked token → 401; cross-business seat access → 404; a business scopes only its own seats.
 - `DeviceSyncOwnerOnboardingTest` — a verified device establishes its business + owner seat and links the licensing row; idempotent token rotation; `SUBSCRIPTION_REQUIRED` for unverified/unknown devices; fallback-id rejection; plan-derived allowance admitting a member.
 - `DeviceSyncEnrollmentTest` — owner-only mint; enroll returns seat + bootstrap cursor; allowance/fallback/single-use/owner-non-revocable rules; revoked seat → `check_device` NOT verified; **a joined member is covered by the owner's subscription (link/create, no own trial), a lapsed own-trial no longer locks it out, and an owner renewal reaches the business** (Decision 2); the 3-device distinguishing bootstrap case.
-- `DeviceSyncPushPullTest` — monotonic gap-free seqs; per-row idempotency; no-echo; the examined-not-returned watermark; per-business isolation; LWW by HLC under out-of-order arrival; the data-only doorbell to siblings only.
+- `DeviceSyncOwnDeviceTest` — `PATCH /devices/me`: works for both roles, changes only the calling seat, a refused call keeps the old token, and a phone that never pushed can be rung afterwards.
+- `DeviceSyncPushPullTest` — monotonic gap-free seqs; per-row idempotency; no-echo and `include_own`; the examined-not-returned watermark; per-business isolation; LWW by HLC under out-of-order arrival; the data-only doorbell to siblings only.
 
 ## Retention (Decision 14)
 

@@ -8681,6 +8681,7 @@
             },
             "get": {
                 "operationId": "v1.sync.changes.pull",
+                "description": "With `include_own=1` the page also holds the caller's own rows, for the one\ncatch-up after a restore (ADR 0011, 9a). `meta.include_own` is in every\nanswer, so an app can tell a server that applied the parameter from an older\none that silently ignored it.",
                 "summary": "GET /api/v1/sync/changes \u2014 pull changes this device has not yet seen",
                 "tags": [
                     "SyncChange"
@@ -8707,6 +8708,16 @@
                             ],
                             "minimum": 1,
                             "maximum": 500
+                        }
+                    },
+                    {
+                        "name": "include_own",
+                        "in": "query",
+                        "schema": {
+                            "type": [
+                                "boolean",
+                                "null"
+                            ]
                         }
                     }
                 ],
@@ -9098,6 +9109,81 @@
                                 }
                             }
                         }
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/AuthenticationException"
+                    }
+                }
+            }
+        },
+        "/v1/sync/devices/me": {
+            "patch": {
+                "operationId": "v1.sync.devices.me",
+                "description": "Without it, a token could be saved only together with a change, so a phone\nthat only reads was never rung (ADR 0011, 9a). Open to every seat, unlike\nPATCH devices/{seat}: the target is the seat behind the sync token. It rings\nnobody, and it answers with JSON (not 204) because the shipped client cannot\nread an empty success body.",
+                "summary": "PATCH /api/v1/sync/devices/me \u2014 the calling phone stores its own push token",
+                "tags": [
+                    "SyncEnrollment"
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "push_token": {
+                                        "type": "string",
+                                        "maxLength": 255
+                                    }
+                                },
+                                "required": [
+                                    "push_token"
+                                ]
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "object",
+                                            "properties": {
+                                                "uuid": {
+                                                    "type": "string"
+                                                },
+                                                "push_token_saved": {
+                                                    "type": "boolean"
+                                                }
+                                            },
+                                            "required": [
+                                                "uuid",
+                                                "push_token_saved"
+                                            ]
+                                        },
+                                        "meta": {
+                                            "type": "string"
+                                        },
+                                        "links": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "required": [
+                                        "data",
+                                        "meta",
+                                        "links"
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "$ref": "#/components/responses/ValidationException"
                     },
                     "401": {
                         "$ref": "#/components/responses/AuthenticationException"

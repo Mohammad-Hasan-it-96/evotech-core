@@ -210,6 +210,32 @@ final class SyncEnrollmentController extends SyncController
     }
 
     /**
+     * PATCH /api/v1/sync/devices/me — the calling phone stores its own push token.
+     *
+     * Without it, a token could be saved only together with a change, so a phone
+     * that only reads was never rung (ADR 0011, 9a). Open to every seat, unlike
+     * PATCH devices/{seat}: the target is the seat behind the sync token. It rings
+     * nobody, and it answers with JSON (not 204) because the shipped client cannot
+     * read an empty success body.
+     */
+    public function updateOwnDevice(Request $request): JsonResponse
+    {
+        $request->validate([
+            'push_token' => ['required', 'string', 'max:255'],
+        ]);
+
+        $seat = $this->enrollment->storePushToken(
+            $this->seatId(),
+            (string) $request->string('push_token'),
+        );
+
+        return ApiResponse::success([
+            'uuid' => $seat->uuid,
+            'push_token_saved' => true,
+        ]);
+    }
+
+    /**
      * DELETE /api/v1/sync/devices/{seat} — owner revokes a member seat. The owner
      * seat is refused (R1); revocation is not a remote wipe (R2).
      */

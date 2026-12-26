@@ -414,6 +414,19 @@ final class SyncEnrollmentService
     }
 
     /**
+     * Store the FCM token the doorbell uses to wake one seat (ADR 0011, 9a). The
+     * id must come from the authenticated seat, never from a request, so a phone
+     * can only ever change itself.
+     */
+    public function storePushToken(int $seatId, string $pushToken): DeviceSeat
+    {
+        $seat = DeviceSeat::query()->findOrFail($seatId);
+        $seat->forceFill(['push_token' => $pushToken])->save();
+
+        return $seat;
+    }
+
+    /**
      * A business's seats, newest first. Bounded set (a shop holds a handful).
      *
      * @return Collection<int, DeviceSeat>

@@ -59,6 +59,11 @@ class DeviceSyncRetentionTest extends TestCase
             ->assertStatus(409)
             ->assertJsonPath('error.code', 'CURSOR_TOO_OLD');
 
+        // Asking for its own rows too is no way around that: they are pruned as well.
+        $this->syncGet('/api/v1/sync/changes?cursor=3&include_own=1', $owner->plaintext)
+            ->assertStatus(409)
+            ->assertJsonPath('error.code', 'CURSOR_TOO_OLD');
+
         // A cursor AT the watermark can still catch up incrementally.
         $this->syncGet('/api/v1/sync/changes?cursor=5', $owner->plaintext)->assertOk();
 
