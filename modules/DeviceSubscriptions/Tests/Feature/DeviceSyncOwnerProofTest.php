@@ -101,6 +101,7 @@ class DeviceSyncOwnerProofTest extends TestCase
             ->assertJsonPath('data.seat.uuid', $seat->uuid)
             ->assertJsonPath('data.seat.role', 'owner')
             ->assertJsonPath('data.business_uuid', $seat->business->uuid)
+            ->assertJsonPath('data.recovered', false)
             ->assertJsonPath('data.bootstrap.cursor', 1);
 
         $this->assertSame(1, DeviceBusiness::query()->count());

@@ -43,6 +43,7 @@ class DeviceSyncOwnerOnboardingTest extends TestCase
         ])
             ->assertCreated()
             ->assertJsonPath('data.seat.role', 'owner')
+            ->assertJsonPath('data.recovered', false)
             ->assertJsonStructure(['data' => ['sync_token', 'business_uuid', 'device_allowance', 'bootstrap' => ['cursor']]]);
 
         // The business was created and the licensing row linked to it (Decision 1).

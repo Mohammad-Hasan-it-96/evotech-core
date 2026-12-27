@@ -125,16 +125,12 @@ is neither editable nor surfaced anywhere.
 - **Reports screen.** `GET /api/v1/reports/overview` exists and is unused: companies,
   subscriptions, licenses, activations, per-currency collected/outstanding. Cheap win.
 - **Audit log viewer.** `GET /api/v1/audit-logs` exists and is unused.
-- **Recovery code for a multi-device shop** ([ADR 0011](adr/0011-multi-device-sync.md), 5c). The
-  backend is done (2026-12-26). On the devices screen, for rows with `has_shop: true`:
-  - a button that calls `POST …/{id}/recovery-code` and shows the code **once**, together
-    with the only number it may be sent to (`send_to`) and its end time;
-  - a clear warning when `phones_differ` or `shop_is_empty` is true;
-  - a field for the shop's number (`PATCH …/{id}/shop-phone`), also when the server
-    answers `SHOP_PHONE_MISSING`.
-
-  **Needed before multi-device sync goes to real shops:** without it, a main phone that
-  was reinstalled has no way back.
+- ~~**Recovery code for a multi-device shop**~~ ([ADR 0011](adr/0011-multi-device-sync.md), 5c).
+  Done (2026-12-26), in `recovery-code-dialog.tsx` of `evotech-web`. On the devices screen, a
+  row with `has_shop: true` has a "Recovery code" link. Its window shows the code **once**,
+  with the only number it may be sent to and its end time. It warns when the number in the
+  app's profile is a different one or when the shop is empty, and it can change the shop's
+  number.
 
 ---
 

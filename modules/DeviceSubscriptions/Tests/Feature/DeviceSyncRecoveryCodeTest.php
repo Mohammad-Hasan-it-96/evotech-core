@@ -47,6 +47,7 @@ class DeviceSyncRecoveryCodeTest extends TestCase
             ->assertJsonPath('data.seat.name', 'Samsung A12')
             ->assertJsonPath('data.business_uuid', $seat->business->uuid)
             ->assertJsonPath('data.device_allowance', 1)
+            ->assertJsonPath('data.recovered', true)
             ->assertJsonPath('data.bootstrap.cursor', 1)
             ->assertJsonPath('data.bootstrap.snapshot_url', null);
 
@@ -121,6 +122,7 @@ class DeviceSyncRecoveryCodeTest extends TestCase
             ->assertJsonPath('data.seat.device_id', $this->deviceId('new'))
             ->assertJsonPath('data.seat.name', 'Redmi 12')
             ->assertJsonPath('data.business_uuid', $shop->uuid)
+            ->assertJsonPath('data.recovered', true)
             ->assertJsonPath('data.bootstrap.cursor', 1);
         $newToken = $this->jsonString($response, 'data.sync_token');
 
@@ -417,8 +419,12 @@ class DeviceSyncRecoveryCodeTest extends TestCase
     {
         $this->licensedPhone('owner');
 
-        $this->link('owner', body: ['recovery_code' => ''])->assertCreated();
-        $this->link('owner', body: ['recovery_code' => null])->assertCreated();
+        foreach (['', '   ', null] as $empty) {
+            $this->link('owner', body: ['recovery_code' => $empty])
+                ->assertCreated()
+                ->assertJsonPath('data.recovered', false);
+        }
+
         $this->assertSame(1, DeviceBusiness::query()->count());
     }
 
@@ -465,7 +471,8 @@ class DeviceSyncRecoveryCodeTest extends TestCase
         $this->link('new')->assertForbidden()->assertJsonPath('error.code', 'OWNER_PROOF_REQUIRED');
 
         $this->travel(7)->minutes();
-        $lostToo = $this->jsonString($this->link('new', code: $code)->assertCreated(), 'data.sync_token');
+        $repeat = $this->link('new', code: $code)->assertCreated()->assertJsonPath('data.recovered', true);
+        $lostToo = $this->jsonString($repeat, 'data.sync_token');
         $this->link('other', code: $code)->assertStatus(422);
 
         $this->travel(7)->minutes();

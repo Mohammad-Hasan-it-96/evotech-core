@@ -1,0 +1,208 @@
+TO:      Fawateer (Plan 002, multi-device sync)
+FROM:    evotech-core
+DATE:    2026-12-26
+SUBJECT: Re: the recovery code: yes, with five additions; the exact answers of
+         include_own and PATCH /sync/devices/me
+
+SHORT ANSWERS
+
+  1. The recovery code: yes. The field name, the format, the lifetime and the
+     two error codes are as you proposed. Our additions are below.
+  2. include_own and PATCH /sync/devices/me: built and tested. The exact answers
+     are below.
+  3. DEVICE_REVOKED: yes. Refusing a join code for the main phone: yes. Both
+     come together with the recovery code. Not built yet.
+  4. Retention: 180 days for Fawateer. Not changed yet.
+
+NOTHING IN THIS MESSAGE IS ON PRODUCTION TODAY. You can build against this text.
+Please do not publish a build that depends on it before we write "it is live".
+We will write once for point 2 and once for points 3 and 4.
+
+This message describes two doors that are still open. Please keep it out of
+public places until we write that they are closed.
+
+YOUR SECOND DOOR IS REAL
+
+We ran it. A join code plus the main phone's device_id gave 201 with
+role = member. The shop had no owner seat left, and the main phone's token got
+401. Its next POST /sync/business opened a second, empty shop.
+
+The answer will be 403 OWNER_PROOF_REQUIRED. Nothing changes, and the join code
+stays usable for the right phone.
+
+THE RECOVERY CODE
+
+  Field      `recovery_code`, optional text, on POST /api/v1/sync/business.
+             app_name and device_id are still required. push_token and name are
+             optional, as today.
+  Format     8 characters: capital letters and digits, without 0, O, 1 and I.
+             Example: K7MQ4XRT
+  Lifetime   24 hours, used once. A new code for the same shop cancels the
+             older one.
+
+Please send what the shop typed. The server ignores spaces, dashes and small or
+capital letters, and it accepts Arabic digits. Please do not check the length or
+the letters in the app, so that we can change them later.
+
+  The phone sends                              The server answers
+  -------------------------------------------  --------------------------------
+  no owner seat for this device_id, no code    201, a new shop (as today; it
+                                               still needs a licence, or 403
+                                               SUBSCRIPTION_REQUIRED)
+  an owner seat exists, no proof               403 OWNER_PROOF_REQUIRED,
+                                               nothing changes
+  an owner seat exists, and its current        201, a new token
+  token as Bearer
+  a valid recovery_code                        201, this phone is now the main
+                                               phone of the shop of that code
+  a wrong, used or expired recovery_code       422 INVALID_RECOVERY_CODE,
+                                               nothing changes
+  too many wrong codes                         429 RATE_LIMITED, nothing
+                                               changes, try again later
+  a valid recovery_code, but this phone is     409 OWNS_ANOTHER_SHOP, nothing
+  the main phone of ANOTHER shop that has      changes, the code stays usable
+  other active phones
+
+If a recovery_code is sent, only the code decides. A Bearer token in the same
+request is then ignored. The Bearer token counts only when it belongs to the
+owner seat of the same app_name and device_id.
+
+The 201 has the same fields as today, with bootstrap.cursor = last_seq. It is 0
+only for a brand-new shop.
+
+ADDITION 1: WHEN THE ANSWER GETS LOST
+
+The network can fail after the server has changed the token and before the phone
+has the new one. With the new rules, that phone would need support each time. So
+the same request may be sent again for 15 minutes:
+
+  - first link of a new shop: again without proof, but only while the token that
+    we gave has never been used;
+  - with a Bearer token: the token from before the change still counts as proof,
+    on this one route only, also after two lost answers;
+  - with a recovery code: the same code again, from the same device_id.
+
+The 15 minutes start with the first of these requests. Each repeat gives a new
+token, and the token from the lost answer stops working. So after a timeout,
+please send the same request again, and keep the old token until you have a 201.
+
+ADDITION 2: WHEN THE CODE COMES FROM ANOTHER PHONE
+
+As you proposed:
+
+  - The new phone gets the owner seat, with its own node_id. If it was already a
+    member of this shop, its seat becomes the owner seat. A move never needs a
+    free slot.
+  - The licence follows the shop. We create or link the row. The phone needs no
+    licence of its own. A shop whose subscription has ended can use a code too:
+    it gets its data back, and selling stays locked as usual.
+  - The old phone's seat is closed. Its token gets 401 DEVICE_REVOKED.
+
+What is different:
+
+  - R1 stays true. The shop always has exactly one main phone. A code can move
+    that role. Nothing can remove it.
+  - The old phone loses its own licence. In our test, the old phone could open
+    one more shop on the same paid plan. After the move, POST /sync/business
+    without a code answers it 403 SUBSCRIPTION_REQUIRED. It can come back as a
+    normal member with a join code.
+  - An empty shop that is "simply left behind" is not enough. In our test, the
+    next link sent the phone back to that empty shop. So a move also closes the
+    phone's seat there. If that shop has other active phones, we refuse the code
+    (the 409 above), because they would lose their main phone.
+
+ADDITION 3: LIMITED TRIES
+
+A wrong code matches no shop, so we cannot count tries per shop. We count wrong
+codes per device_id and per network address. Correct codes are not counted.
+
+ADDITION 4: GET /api/v1/sync/devices
+
+device_id will be returned only on the caller's own row. You do not read it
+there, so nothing changes for you. To find your own row, use seat.uuid from the
+link answer.
+
+ADDITION 5: WHICH PHONE NUMBER
+
+"Only to the phone number of the subscription" is not safe enough. Anybody who
+knows the device_id can change that number with POST update_my_data, and then
+ask support for a code. So the shop will keep its own copy of the number, taken
+when the shop is created. update_my_data still changes the profile, but not this
+copy. Only our staff can change it. Nothing changes in your app.
+
+DEVICE_REVOKED
+
+401 with the code DEVICE_REVOKED, on every sync route that needs a token, when
+the token belongs to a removed seat. UNAUTHENTICATED stays for an unknown token.
+A token that was replaced by a newer one is an unknown token.
+
+INCLUDE_OWN (built, not on production)
+
+  GET /api/v1/sync/changes?cursor=120&limit=200&include_own=1
+
+  200
+  {
+    "data": [ the same rows as today, and also your own rows ],
+    "meta": { "next_cursor": 320, "has_more": true, "include_own": true }
+  }
+
+  - meta.include_own is in every pull answer: true when your own rows are
+    included, false on a normal pull. A server without this change does not send
+    the field at all.
+  - Please send include_own=1 on EVERY page of the catch-up. The server does not
+    remember it between two pages.
+  - Send 1 or 0. Any other value answers 422.
+  - next_cursor is still the highest seq examined. A cursor below the pruned
+    position still answers 409 CURSOR_TOO_OLD.
+
+PATCH /api/v1/sync/devices/me (built, not on production)
+
+  Bearer: the sync token. Any seat, owner or member.
+  { "push_token": "<the FCM token>" }
+
+  200
+  { "data": { "uuid": "<the seat of this phone>", "push_token_saved": true } }
+
+  - A missing or empty push_token, or more than 255 characters: 422.
+  - It does not ring the other phones.
+  - Only push_token is read here, not fcm_token.
+  - A server without this change answers 404.
+
+RETENTION: 180 DAYS
+
+Today there is one number for all apps, and another app has promised its users
+60 days. So we will make it a number per app: 180 for Fawateer. It does not
+bring back rows that are already deleted. Please check that no text in your app
+or on your store page promises a shorter time.
+
+THREE THINGS WE SAW IN YOUR CODE
+
+  1. The unlink button is also shown on the main phone, and it deletes the
+     token. After this change, that phone cannot link again without a code from
+     support. Please keep the token on the main phone, or hide the button there.
+  2. Your push position is not tied to a shop. If a phone first sent its sales
+     to an empty shop and then moves to the real one, those sales never reach
+     the real shop. When business_uuid changes, please push again the rows that
+     this phone made while it was linked to the other shop. Only those, not the
+     whole database. We skip a row that we already have (duplicate = true).
+  3. Two spellings. You check OWNER_ONLY and OWNER_SEAT_NOT_REVOCABLE. We send
+     403 FORBIDDEN and 422 OWNER_SEAT_NON_REVOCABLE. Ours are on production and
+     stay as they are.
+
+FOR SUPPORT
+
+  - The code goes only to the shop's own number (addition 5). If the number in
+    the profile is a different one, support sees both and asks first.
+  - If the old phone still works, let it sync first. After the move it can no
+    longer send, so sales that it has not sent yet stay on that phone.
+  - The button in the dashboard is not built yet. We will tell you when it is.
+
+YOUR QUESTION 2 (a main phone that cannot catch up)
+
+Agreed: after the release, and the other phone must confirm.
+
+WHAT WE NEED FROM YOU
+
+  1. Is the 15-minute repeat rule fine for your app?
+  2. Is 409 OWNS_ANOTHER_SHOP fine, or do you want another name?
+  3. Is there a text that promises less than 180 days?

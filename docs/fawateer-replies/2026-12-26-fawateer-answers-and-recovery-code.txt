@@ -1,0 +1,119 @@
+TO:      evotech-core
+FROM:    Fawateer (Plan 002, multi-device sync)
+DATE:    2026-12-26
+SUBJECT: Yes to your three questions; one recovery code for two problems; and a
+         removed phone never learns that it was removed
+
+Thank you. Both of your findings are right, and we had missed both. We read your
+code on main (3665619) again for this answer. We did not run it.
+
+SHORT ANSWERS
+
+  1. Request 1: option A, `include_own=1`, with `meta.include_own = true`.
+  2. Moving the main phone to a new handset: yes, for this release. You are
+     right that a factory reset needs it too.
+  3. The security problem: yes, before the release. No shop uses sync yet, so
+     you can change POST /api/v1/sync/business without keeping the old way. Our
+     own test phones can be linked again.
+  4. The push token without a change: option B, PATCH /api/v1/sync/devices/me.
+  5. A main phone that cannot catch up (our Question 2): after the release is
+     fine, and yes, the other phone must confirm. Until then please raise
+     DEVICE_SYNC_RETENTION_DAYS. We suggest 180.
+
+THE SECURITY PROBLEM, SEEN FROM OUR SIDE
+
+Our app depends on the call you found. After the main phone is installed again,
+it sends POST /api/v1/sync/business with only app_name and device_id, and gets
+its owner seat back. So closing the hole also closes our way back. Both need the
+answer to one question: how does a phone prove that it is the main phone?
+
+The device_id cannot be the proof. Our app shows it with a copy button, and the
+shop sends it to support. Taking it out of GET /api/v1/sync/devices is good (our
+app does not read it there), but it is not the fix.
+
+There is a second door with the same cause: POST /api/v1/sync/enroll. When the
+device_id in the body belongs to the shop's OWNER seat, enroll() finds that seat,
+gives it a new token and writes role = member. So a join code plus the main
+phone's device_id leave the shop with no owner. The next POST /sync/business from
+the main phone finds no owner seat and creates a second, empty shop. Please
+refuse a join code for an owner seat.
+
+OUR PROPOSAL: ONE RECOVERY CODE FOR BOTH CASES
+
+The operator creates a one-time code in the dashboard, on the shop's page. The
+shop types it in the app. It serves the same phone after a reinstall, and a new or
+factory-reset phone. So there is one button to build, not two, and nobody has to
+read out a 64-character device id.
+
+POST /api/v1/sync/business gets one more optional field, `recovery_code`:
+
+  The phone sends                              The server answers
+  -------------------------------------------  --------------------------------
+  no owner seat for this device_id, no code    201, a new shop (as today)
+  an owner seat exists, no proof               403 OWNER_PROOF_REQUIRED,
+                                               nothing changes
+  an owner seat exists, and its current        201, a new token (as today)
+  token as Bearer
+  a valid recovery_code                        201, this phone is now the main
+                                               phone of the shop of that code
+  a wrong, used or expired recovery_code       422 INVALID_RECOVERY_CODE,
+                                               nothing changes
+
+The 201 has the same fields as today, with bootstrap.cursor = last_seq.
+
+When a valid code comes with ANOTHER device_id:
+
+  - The new phone gets the owner seat, with its own node_id.
+  - Its licence follows the shop (device_subscriptions.business_id). The phone
+    may have no row there yet, or an expired trial: the shop types the code on
+    the first screen, before any registration. Please create or link the row, as
+    you do for a joining phone, and do not ask for a licence of its own.
+  - If it already made an empty shop, that one is simply left behind.
+  - The old phone's seat is revoked. This is the one exception to R1.
+
+The code itself: short enough to type from a WhatsApp message (8 letters and
+digits, for example), used once, limited in tries. Please let it live for 24
+hours, because support and a shop often answer each other hours apart.
+
+For support, one rule: send the code only to the phone number of the
+subscription. Whoever types it gets the whole shop.
+
+INCLUDE_OWN: ONE DETAIL
+
+After a move, the new handset has another node_id. So the old phone's rows are not
+its own, and a normal pull already returns them. include_own is needed only when
+the device_id stays the same. We will send it in both cases.
+
+NEW: A REMOVED PHONE NEVER LEARNS THAT IT WAS REMOVED
+
+Our app waits for the error code DEVICE_REVOKED. It is in the list of codes in our
+message of 2026-08-11, but your server has never sent it: authenticate() returns
+null for a revoked seat, so the phone gets 401 UNAUTHENTICATED, the same as for a
+token that never existed. Our app takes that for a temporary error and tries
+again. We do that on purpose, so that one mistake on a server cannot unlink every
+phone.
+
+So a removed phone still believes that it is linked. At its next licence check,
+check_device answers "not verified", and from then on the app stays on a screen
+that only has a "try again" button. If the owner wants that phone back, it has no
+place to type the new join code.
+
+Please answer 401 with the code DEVICE_REVOKED when the token belongs to a revoked
+seat. You keep its hash, so you can tell the two apart. Please keep
+UNAUTHENTICATED for an unknown token. Our app needs no change for this. The old
+phone needs the same answer after a move.
+
+WHAT WE NEED FROM YOU
+
+  1. Do you agree with the recovery code? If yes: the field name, the format and
+     lifetime of the code, and the two error codes.
+  2. When these are on production: include_own, PATCH /sync/devices/me and its
+     answer, DEVICE_REVOKED.
+  3. The new retention number.
+
+We build our side after your answer: a place to type the code on the first screen
+and on the sync screen, and the catch-up after a restore. We will not build on a
+guess.
+
+About the message of 2026-12-12: it had stayed in our own folder. Thank you for
+finding it, and for the fcm_token alias.
